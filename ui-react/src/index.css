@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #faf9fe;
+  --color-ink: #1e1b2e;
+  --color-brand: #635bff;
+  --color-brand2: #7c69ef;
+  --color-warm1: #ff8a00;
+  --color-warm2: #ff2e93;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: #1e1b2e;
+  background: #faf9fe;
+}
+
+.canvas-bg {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(254, 215, 226, 0.45) 0%, transparent 45%),
+    radial-gradient(circle at 82% 20%, rgba(199, 210, 254, 0.55) 0%, transparent 50%),
+    radial-gradient(circle at 50% 85%, rgba(224, 231, 255, 0.45) 0%, transparent 60%),
+    #faf9fe;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-thumb {
+  background: #d9d6ee;
+  border-radius: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.md {
+  line-height: 1.6;
+  word-wrap: break-word;
+}
+.md p {
+  margin: 0.5em 0;
+}
+.md h1,
+.md h2,
+.md h3 {
+  font-weight: 600;
+  margin: 0.8em 0 0.4em;
+}
+.md h1 {
+  font-size: 1.35em;
+}
+.md h2 {
+  font-size: 1.18em;
+}
+.md h3 {
+  font-size: 1.05em;
+}
+.md code {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.86em;
+  background: #eef0fb;
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.md pre {
+  background: #14131f;
+  color: #e8e6f5;
+  border-radius: 10px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+.md pre code {
+  background: none;
+  color: inherit;
+  padding: 0;
+}
+.md ul,
+.md ol {
+  margin: 0.4em 0;
+  padding-left: 1.5em;
+}
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
+.md a {
+  color: #635bff;
+}
+.md blockquote {
+  border-left: 3px solid #d9d6ee;
+  margin: 0.5em 0;
+  padding: 0.1em 1em;
+  color: #6b6885;
+}
+.cursor {
+  display: inline-block;
+  width: 8px;
+  height: 15px;
+  background: #635bff;
+  border-radius: 2px;
+  animation: blink 1s steps(2) infinite;
+  vertical-align: text-bottom;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}

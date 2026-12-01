@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>ARH Chart</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #21201c; }
+  #chart { width: 100%; height: 100%; }
+  #err { color: #e06c75; font-family: Consolas, monospace; font-size: 12px; padding: 16px; white-space: pre-wrap; display: none; }
+</style>
+</head>
+<body>
+<div id="chart"></div>
+<div id="err"></div>
+<script src="vendor/echarts.min.js"></script>
+<script>
+  const el = document.getElementById('chart');
+  const err = document.getElementById('err');
+  let chart = null;
+  function render(option) {
+    try {
+      if (!chart) chart = echarts.init(el, null, { renderer: 'canvas' });
+      // ARH dark defaults; the artifact option overrides anything it sets
+      const base = {
+        backgroundColor: 'transparent',
+        textStyle: { color: '#eceae4', fontFamily: 'Segoe UI, system-ui, sans-serif' },
+        title: { textStyle: { color: '#eceae4' }, subtextStyle: { color: '#a8a49a' } },
+        legend: { textStyle: { color: '#a8a49a' } },
+        tooltip: { backgroundColor: '#2a2925', borderColor: '#3a3833', textStyle: { color: '#eceae4' } },
+      };
+      chart.setOption(Object.assign({}, base, option), true);
+      window.parent.postMessage({ type: 'arh-chart-ready' }, '*');
+    } catch (e) {
+      err.style.display = 'block';
+      err.textContent = 'Chart error: ' + e.message;
+      window.parent.postMessage({ type: 'arh-chart-error', error: String(e.message || e) }, '*');
+    }
+  }
+  window.addEventListener('message', (ev) => {
+    const d = ev.data || {};
+    if (d.type === 'arh-chart-option' && d.option) render(d.option);
+  });
+  window.addEventListener('resize', () => { if (chart) chart.resize(); });
+  window.parent.postMessage({ type: 'arh-chart-viewer-ready' }, '*');
+</script>
+</body>
+</html>

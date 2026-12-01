@@ -1,0 +1,22 @@
+# build output
+target/
+node_modules/
+dist/
+*.exe
+*.pdb
+# local data, secrets, runtime state
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.key
+*.pem
+.env
+.env.*
+osar-eval/home/
+**/token
+# editor / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

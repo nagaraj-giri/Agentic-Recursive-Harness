@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>ARH Chart</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ffffff; }
+  #chart { width: 100%; height: 100%; }
+  #err { color: #e06c75; font-family: Consolas, monospace; font-size: 12px; padding: 16px; white-space: pre-wrap; display: none; }
+</style>
+</head>
+<body>
+<div id="chart"></div>
+<div id="err"></div>
+<script src="vendor/echarts.min.js"></script>
+<script>
+  const el = document.getElementById('chart');
+  const err = document.getElementById('err');
+  let chart = null;
+  let gotOption = false;
+  function render(option) {
+    try {
+      gotOption = true;
+      if (!chart) chart = echarts.init(el, null, { renderer: 'canvas' });
+      // ARH light (Musaid) defaults; the artifact option overrides anything it sets
+      const base = {
+        backgroundColor: 'transparent',
+        textStyle: { color: '#1e1b2e', fontFamily: 'Segoe UI, system-ui, sans-serif' },
+        title: { textStyle: { color: '#1e1b2e' }, subtextStyle: { color: '#6b6885' } },
+        legend: { textStyle: { color: '#6b6885' } },
+        tooltip: { backgroundColor: '#ffffff', borderColor: '#d9d6ee', textStyle: { color: '#1e1b2e' } },
+      };
+      chart.setOption(Object.assign({}, base, option), true);
+      window.parent.postMessage({ type: 'arh-chart-ready' }, '*');
+    } catch (e) {
+      err.style.display = 'block';
+      err.textContent = 'Chart error: ' + e.message;
+      window.parent.postMessage({ type: 'arh-chart-error', error: String(e.message || e) }, '*');
+    }
+  }
+  window.addEventListener('message', (ev) => {
+    const d = ev.data || {};
+    if (d.type === 'arh-chart-option' && d.option) render(d.option);
+  });
+  window.addEventListener('resize', () => { if (chart) chart.resize(); });
+  window.parent.postMessage({ type: 'arh-chart-viewer-ready' }, '*');
+  // retry the ready signal until the parent delivers the option (avoids load-order races)
+  const iv = setInterval(() => {
+    if (gotOption) { clearInterval(iv); return; }
+    window.parent.postMessage({ type: 'arh-chart-viewer-ready' }, '*');
+  }, 250);
+</script>
+</body>
+</html>
