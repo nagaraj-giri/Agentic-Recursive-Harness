@@ -1,0 +1,49 @@
+PASS home button not highlighted
+apps: [{'bin': 'claude', 'install': 'npm install -g @anthropic-ai/claude-code', 'installed': True, 'tool': 'claude-code'}, {'bin': 'codex', 'install': 'npm install -g @openai/codex', 'installed': False, 'tool': 'codex'}, {'bin': 'gemini', 'install': 'npm install -g @google/gemini-cli', 'installed': False, 'tool': 'gemini-cli'}, {'bin': 'kimi', 'install': 'uv tool install --python 3.13 kimi-cli', 'installed': False, 'tool': 'kimi'}, {'bin': 'qwen', 'install': 'npm install -g @qwen-code/qwen-code', 'installed': True, 'tool': 'qwen-code'}]
+PASS sign-in apps detected
+providers: ['cli:claude-code', 'cli:qwen-code', 'ollama']
+PASS claude-code models pulled  | [{'id': 'sonnet', 'name': 'sonnet'}, {'id': 'opus', 'name': 'opus'}, {'id': 'haiku', 'name': 'haiku'}]
+PASS all 9 providers listed
+PASS anthropic card: sign in + key + models  | AnthropicDefault
+
+API key or sign in with Claude Code
+
+Signed in · Claude Code
+
+Sign in
+
+Sign in with Claude Code
+Check
+
+Use your Claude Pro or Max plan. ARH never sees your password.
+
+API key
+
+Save
+G
+FAIL openrouter sign-in offered
+PASS z.ai plans offered
+PASS model picker opens with search
+PASS picker lists Claude Code models  | Automatic · Claude Code
+
+CLAUDE CODE · 3
+
+sonnetopushaiku
+
+QWEN CODE · 1
+
+default
+
+OLLAMA (LOCAL) · 2
+
+c5-qwen35-2b:latestnomic-embed-text:latest
+PASS chat used picked model (haiku)  | pong
+
+04:02 PM
+·
+haiku
+·
+15025 in / 90 out tokens
+PASS no page errors
+
+10/11 passed

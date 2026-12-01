@@ -17,6 +17,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 sha2 = "0.10"
 rand = "0.9"
 base64 = "0.22"
+rusqlite = { version = "0.43", features = ["bundled"] }
 osar-runtime = { path = "../vendor/osar/crates/osar-runtime" }
 osar-core = { path = "../vendor/osar/crates/osar-core" }
 osar-llm = { path = "../vendor/osar/crates/osar-llm" }

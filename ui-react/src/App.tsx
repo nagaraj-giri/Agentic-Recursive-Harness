@@ -3,6 +3,7 @@ import { api, on } from './api';
 import { md } from './md';
 import RightPanel, { Thumb, KIND, TYPE_LABEL } from './RightPanel';
 import Providers, { ModelMenu, useModelChoice, providerLabel } from './Providers';
+import { SpaceView, SpaceForm, SpaceIcon, spacesApi } from './Spaces';
 
 // Lightweight inline SVG icon wrapper to avoid external React forwardRef version conflicts
 const createIcon = (paths) => ({ className = "w-4 h-4", ...props }) => (
@@ -96,21 +97,7 @@ const BadgeCheck = createIcon(<><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 
  * Custom Musaid AI Logo Icon matching the brand's warm-to-indigo interlocking ribbon mark
  */
 const WokSpaceLogo = ({ className = "w-7 h-7" }) => (
-  <svg viewBox="0 0 36 28" fill="none" xmlns="http://www.w3.org/2000/svg" className={className}>
-    <defs>
-      <linearGradient id="grad1" x1="0" y1="0" x2="18" y2="28" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#FF8A00" />
-        <stop offset="100%" stopColor="#FF2E93" />
-      </linearGradient>
-      <linearGradient id="grad2" x1="14" y1="0" x2="36" y2="28" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#635BFF" />
-        <stop offset="100%" stopColor="#3B82F6" />
-      </linearGradient>
-    </defs>
-    <rect x="2" y="4" width="12" height="20" rx="6" transform="rotate(-25 8 14)" fill="url(#grad1)" />
-    <rect x="12" y="4" width="12" height="20" rx="6" transform="rotate(25 18 14)" fill="url(#grad2)" opacity="0.9" />
-    <rect x="20" y="4" width="12" height="20" rx="6" transform="rotate(-25 26 14)" fill="#7C69EF" opacity="0.85" />
-  </svg>
+  <img src="logo-mark.png" alt="" aria-hidden="true" draggable={false} className={`${className} object-contain`} />
 );
 
 // Unified Homepage Atmospheric Canvas Style shared across all views
@@ -363,6 +350,14 @@ export default function App() {
   const [selectedEffort, setSelectedEffort] = useState('Medium');
   const [approvalMode, setApprovalMode] = useState('Auto');
   const [openControlMenu, setOpenControlMenu] = useState(null);
+  // Spaces (real, stored in ARH's local database)
+  const [spacesList, setSpacesList] = useState([]);
+  const [openSpaceId, setOpenSpaceId] = useState(null);
+  const [isNewSpaceOpen, setIsNewSpaceOpen] = useState(false);
+  const reloadSpaces = () => spacesApi.list().then(setSpacesList).catch(() => {});
+  React.useEffect(() => { reloadSpaces(); }, []);
+  const openSpace = (id) => { setOpenSpaceId(id); navigateTo('space'); };
+
   // Real chat threads, persisted locally (no demo content).
   const [chatThreads, setChatThreads] = useState(() => {
     try {
@@ -517,8 +512,19 @@ export default function App() {
       }
       return { ...th, messages: msgs };
     }));
-    unsubs.push(on('chat://delta', ({ chat_id, text }) => patchLastAi(chat_id, (m) => ({ ...m, realText: (m.realText || '') + text, streaming: true }))));
-    unsubs.push(on('chat://done', ({ chat_id, model, usage }) => patchLastAi(chat_id, (m) => ({ ...m, streaming: false, modelUsed: model, outputTokens: `${usage?.input_tokens ?? 0} in / ${usage?.output_tokens ?? 0} out tokens` }))));
+    unsubs.push(on('chat://delta', ({ chat_id, text }) => patchLastAi(chat_id, (m) => ({
+      ...m, realText: (m.realText || '') + text, streaming: true,
+      thinking: m.thinking && !m.thinking.ms ? { ...m.thinking, ms: Date.now() - m.thinking.startedAt } : m.thinking,
+    }))));
+    // Read-only thinking: hidden working + harness steps (classify, drafts, calculator, checker)
+    unsubs.push(on('chat://thinking', ({ chat_id, kind, text }) => patchLastAi(chat_id, (m) => {
+      const th = m.thinking && m.thinking.startedAt ? m.thinking : { startedAt: Date.now(), steps: [], raw: '' };
+      return { ...m, thinking: kind === 'step'
+        ? { ...th, steps: [...(th.steps || []), { kind: 'progress', text }] }
+        : { ...th, raw: (th.raw || '') + text } };
+    })));
+    unsubs.push(on('chat://done', ({ chat_id, model, usage }) => patchLastAi(chat_id, (m) => ({ ...m, streaming: false,
+      thinking: m.thinking && !m.thinking.ms ? { ...m.thinking, ms: Date.now() - m.thinking.startedAt } : m.thinking, modelUsed: model, outputTokens: `${usage?.input_tokens ?? 0} in / ${usage?.output_tokens ?? 0} out tokens` }))));
     unsubs.push(on('chat://context', (c) => setChatThreads((prev) => prev.map((th) => {
       if (th.id !== c.chat_id) return th;
       const ctx = { ...(th.context || {}) };
@@ -679,7 +685,7 @@ export default function App() {
   };
 
   // One send path for Home, the chat view and the side panel. Creates a chat when none is open.
-  const sendToChat = (text, threadId = activeChatThreadId, forceNew = false) => {
+  const sendToChat = (text, threadId = activeChatThreadId, forceNew = false, spaceId = undefined) => {
     const query = String(text || '').trim();
     if (!query) return;
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -693,9 +699,10 @@ export default function App() {
     history.push({ role: 'user', content: query });
     setChatThreads((prev) => existing
       ? prev.map((th) => th.id === id ? { ...th, updated: nowTime, messages: [...th.messages, userMsg, aiReply] } : th)
-      : [{ id, title: query.length > 48 ? query.slice(0, 47) + '…' : query, subtitle: 'Chat', updated: nowTime, messages: [userMsg, aiReply], context: {}, jobIds: [] }, ...prev]);
+      : [{ id, title: query.length > 48 ? query.slice(0, 47) + '…' : query, subtitle: 'Chat', updated: nowTime, messages: [userMsg, aiReply], context: {}, jobIds: [], spaceId: spaceId || null }, ...prev]);
     setActiveChatThreadId(id);
-    api.chatStream(id, history, modelChoice?.provider, modelChoice?.model, selectedEffort).catch((err) => {
+    const sid = existing ? existing.spaceId : spaceId;
+    api.chatStream(id, history, modelChoice?.provider, modelChoice?.model, selectedEffort, sid || undefined).catch((err) => {
       setChatThreads((prev) => prev.map((th) => {
         if (th.id !== id) return th;
         const msgs = [...th.messages];
@@ -1115,27 +1122,17 @@ export default function App() {
   const q = globalSearchQuery.trim().toLowerCase();
   const globalResults = q
     ? [
-        ...projects
-          .filter((p) => p.title.toLowerCase().includes(q))
-          .map((p) => ({ id: `p-${p.id}`, title: p.title, category: 'Project', view: 'projects' })),
-        ...artifactsList
-          .filter((a) => a.title.toLowerCase().includes(q) || a.summary.toLowerCase().includes(q))
-          .map((a) => ({ id: a.id, title: a.title, category: 'Artifact', view: 'artifacts' })),
-        ...tasks
-          .filter((t) => t.title.toLowerCase().includes(q))
-          .map((t) => ({ id: t.id, title: t.title, category: 'Task', view: 'tasks' })),
-        ...sheetRows
-          .filter((r) => r.company.toLowerCase().includes(q) || r.role.toLowerCase().includes(q))
-          .map((r) => ({ id: `s-${r.id}`, title: `${r.company} — ${r.role}`, category: 'Sheet Row', view: 'sheets' })),
-        ...scheduledJobs
-          .filter((j) => j.title.toLowerCase().includes(q))
-          .map((j) => ({ id: j.id, title: j.title, category: 'Scheduled Job', view: 'scheduled' })),
-        ...marketplaceItems
-          .filter((m) => m.name.toLowerCase().includes(q) || m.desc.toLowerCase().includes(q))
-          .map((m) => ({ id: m.id, title: m.name, category: m.category, view: 'plugins' })),
-        ...filesList
-          .filter((f) => f.name.toLowerCase().includes(q))
-          .map((f) => ({ id: `f-${f.id}`, title: f.name, category: 'File', view: 'files' })),
+        ...spacesList
+          .filter((x) => [x.name, x.description, x.goal].join(' ').toLowerCase().includes(q))
+          .map((x) => ({ id: 'sp-' + x.id, title: x.name, category: 'Space', action: () => openSpace(x.id) })),
+        ...chatThreads
+          .filter((t) => (t.title || '').toLowerCase().includes(q) || (t.messages || []).some((m) => String(m.text || m.realText || '').toLowerCase().includes(q)))
+          .slice(0, 12)
+          .map((t) => ({ id: 'ch-' + t.id, title: t.title, category: 'Chat', action: () => { setActiveChatThreadId(t.id); navigateTo('ai-chat'); } })),
+        ...realArtifacts
+          .filter((a) => (a.file + ' ' + (a.title || '')).toLowerCase().includes(q))
+          .slice(0, 12)
+          .map((a) => ({ id: 'out-' + a.job + a.file, title: a.file.split('/').pop(), category: 'Output', action: () => openOutput(a) })),
       ]
     : [];
 
@@ -1327,11 +1324,15 @@ export default function App() {
         </div>
       )}
 
+      {isNewSpaceOpen && (
+        <SpaceForm onClose={() => setIsNewSpaceOpen(false)} onDone={(id) => { setIsNewSpaceOpen(false); reloadSpaces(); openSpace(id); }} />
+      )}
+
       {/* ==================== GLOBAL SEARCH MODAL (⌘K) ==================== */}
       {isSearchOpen && (
         <div
           onClick={() => setIsSearchOpen(false)}
-          className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-xs flex items-start justify-center pt-16 px-4"
+          className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-xs flex items-start justify-center pt-[18vh] px-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1343,7 +1344,7 @@ export default function App() {
                 type="text"
                 value={globalSearchQuery}
                 onChange={(e) => setGlobalSearchQuery(e.target.value)}
-                placeholder="Search across Projects, Artifacts, Tasks, Sheets, Scheduled & Plugins..."
+                placeholder="Search spaces, chats and outputs…"
                 className="flex-1 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent"
                 autoFocus
               />
@@ -1363,19 +1364,18 @@ export default function App() {
                   </p>
                   <div className="grid grid-cols-2 gap-1.5">
                     {[
-                      { label: 'All Artifacts', view: 'artifacts', icon: FileText },
-                      { label: 'Scheduled Jobs', view: 'scheduled', icon: Clock },
-                      { label: 'Plugin Marketplace', view: 'plugins', icon: Puzzle },
-                      { label: 'Personal Spaces', view: 'space-detail', icon: FolderKanban },
-                      { label: 'Tasks Kanban', view: 'tasks', icon: CheckCircle2 },
-                      { label: 'Career Sheets', view: 'sheets', icon: Table },
+                      { label: 'New space', view: '__newspace', icon: Plus },
+                      { label: 'Artifacts', view: 'artifacts', icon: FileText },
+                      { label: 'Scheduled', view: 'scheduled', icon: Clock },
+                      { label: 'Plugins', view: 'plugins', icon: Puzzle },
+                      { label: 'Settings', view: 'settings', icon: Settings },
                     ].map((quick) => {
                       const QIcon = quick.icon;
                       return (
                         <button
                           key={quick.label}
                           onClick={() => {
-                            navigateTo(quick.view);
+                            if (quick.view === '__newspace') setIsNewSpaceOpen(true); else navigateTo(quick.view);
                             setIsSearchOpen(false);
                           }}
                           className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-[#635BFF] transition text-left"
@@ -1397,7 +1397,7 @@ export default function App() {
                     <button
                       key={item.id}
                       onClick={() => {
-                        navigateTo(item.view);
+                        if (item.action) item.action(); else navigateTo(item.view);
                         setIsSearchOpen(false);
                         setGlobalSearchQuery('');
                       }}
@@ -1506,11 +1506,36 @@ export default function App() {
               })}
             </nav>
 
+            {/* Spaces Section */}
+            <div className={`mt-4 pt-3 border-t border-indigo-100/70 ${isSidebarCollapsed ? 'hidden' : ''}`}>
+              <div className="px-2.5 flex items-center justify-between text-[11px] font-semibold text-slate-400 mb-1.5">
+                <span>Spaces</span>
+                <button onClick={() => setIsNewSpaceOpen(true)} className="p-0.5 rounded text-slate-400 hover:text-[#635BFF]" title="New space" aria-label="New space">
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="space-y-0.5 max-h-56 overflow-y-auto">
+                {spacesList.length === 0 && (
+                  <button onClick={() => setIsNewSpaceOpen(true)} className="w-full text-left px-2.5 py-1.5 text-[11px] text-slate-400 hover:text-[#635BFF]">+ Create your first space</button>
+                )}
+                {spacesList.map((sp) => {
+                  const on = activeView === 'space' && openSpaceId === sp.id;
+                  return (
+                    <button key={sp.id} onClick={() => openSpace(sp.id)} title={sp.description || sp.name}
+                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-left transition ${on ? 'bg-indigo-50 text-[#635BFF] border border-indigo-200/70' : 'text-slate-700 hover:bg-indigo-50/50'}`}>
+                      <SpaceIcon className={`w-3.5 h-3.5 shrink-0 ${on ? 'text-[#635BFF]' : 'text-slate-400'}`} />
+                      <span className="flex-1 truncate text-xs font-semibold">{sp.name}</span>
+                      {sp.items > 0 && <span className="text-[10px] text-slate-400">{sp.items}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Recent Chats Section */}
             <div className={`mt-4 pt-3 border-t border-indigo-100/70 ${isSidebarCollapsed ? 'hidden' : ''}`}>
               <div className="px-2.5 flex items-center justify-between text-[11px] font-semibold text-slate-400 mb-1.5">
                 <span>Recent Chats</span>
-                <button onClick={newChat} className="text-[10px] font-bold text-[#635BFF] hover:underline" title="Start a new chat">+ New</button>
               </div>
               <div className="space-y-1 max-h-72 overflow-y-auto">
                 {chatThreads.length === 0 && <p className="px-2.5 text-[11px] text-slate-400">No chats yet.</p>}
@@ -1596,6 +1621,21 @@ export default function App() {
 
         {/* ==================== CENTER WORKSPACE PANE ==================== */}
         <main className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto">
+          {/* VIEW: SPACE */}
+          {activeView === 'space' && openSpaceId && (
+            <SpaceView
+              spaceId={openSpaceId}
+              threads={chatThreads}
+              library={realArtifacts}
+              effortBar={renderModelEffortApprovalBar('space')}
+              spaces={spacesList}
+              owner={userProfile.name || 'Me'}
+              onStartChat={(text, sid) => { sendToChat(text, null, true, sid); navigateTo('ai-chat'); }}
+              onOpenChat={(tid) => { setActiveChatThreadId(tid); navigateTo('ai-chat'); }}
+              onDeleted={() => { reloadSpaces(); navigateTo('home'); }}
+            />
+          )}
+
           {/* VIEW: SETTINGS */}
           {activeView === 'settings' && (
             <div className="flex-1 p-5 sm:p-6 overflow-y-auto" style={UNIFIED_CANVAS_BG}>
@@ -1908,28 +1948,6 @@ export default function App() {
               className="flex-1 flex flex-col justify-between p-4 sm:p-6 relative overflow-hidden"
               style={UNIFIED_CANVAS_BG}
             >
-              {/* Top Navigation & Global Search Bar */}
-              <div className="flex items-center justify-between gap-3 z-10">
-                <div className="flex items-center gap-1">
-
-                </div>
-
-                <div className="flex-1 max-w-md">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      readOnly
-                      onClick={() => setIsSearchOpen(true)}
-                      placeholder="Search anything... (⌘K)"
-                      className="w-full bg-white/85 backdrop-blur-md border border-white rounded-full pl-9 pr-4 py-1.5 text-xs text-slate-700 placeholder:text-slate-400 shadow-xs focus:outline-none cursor-pointer"
-                    />
-                  </div>
-                </div>
-
-
-              </div>
-
               {/* Center Hero Prompt Box */}
               <div className="max-w-2xl w-full mx-auto my-auto py-8 flex flex-col items-center text-center z-10">
                 <WokSpaceLogo className="w-11 h-9 mb-3 drop-shadow-xs" />
@@ -3238,7 +3256,12 @@ export default function App() {
                     <h1 className="text-base font-bold text-slate-900 leading-tight">
                       {activeChatThread?.title || 'New chat'}
                     </h1>
-                    <p className="text-[11px] text-slate-500">{(() => { const n = chatMessages.filter((m) => m.sender === 'user').length; return `${n} message${n === 1 ? '' : 's'}`; })()}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {activeChatThread?.spaceId && spacesList.find((x) => x.id === activeChatThread.spaceId) && (
+                        <><button onClick={() => openSpace(activeChatThread.spaceId)} className="font-semibold text-[#635BFF] hover:underline">{spacesList.find((x) => x.id === activeChatThread.spaceId).name}</button> · </>
+                      )}
+                      {(() => { const n = chatMessages.filter((m) => m.sender === 'user').length; return `${n} message${n === 1 ? '' : 's'}`; })()}
+                    </p>
                   </div>
                 </div>
                 <button
@@ -3287,14 +3310,14 @@ export default function App() {
                                 <div>
                                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#635BFF]">
                                     <Clock className="w-3 h-3 text-[#635BFF]" />
-                                    <span>{msg.thinking.durationLabel}</span>
+                                    <span>{msg.thinking.durationLabel || (msg.thinking.ms ? `Thought for ${Math.max(1, Math.round(msg.thinking.ms / 1000))}s` : 'Thinking…')}</span>
                                     <span className="text-[9px] uppercase tracking-wider bg-indigo-100/70 text-[#635BFF] px-1.5 py-0.2 rounded-full">
                                       Read-only
                                     </span>
                                   </div>
                                   <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mt-0.5">
                                     <Terminal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                    <span>{msg.thinking.summaryLabel}</span>
+                                    <span>{msg.thinking.summaryLabel || (msg.thinking.steps?.length ? msg.thinking.steps[msg.thinking.steps.length - 1].text : 'Working through the question')}</span>
                                     {isThinkingOpen ? (
                                       <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
                                     ) : (
@@ -3306,7 +3329,10 @@ export default function App() {
 
                               {isThinkingOpen && (
                                 <div className="px-3.5 pb-3 pt-1.5 border-t border-indigo-100/70 space-y-2 max-h-60 overflow-y-auto font-mono text-[11px] text-slate-600">
-                                  {msg.thinking.steps.map((step, sIdx) => {
+                                  {msg.thinking.raw && (
+                                    <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-slate-500 border-l-2 border-indigo-100 pl-2">{msg.thinking.raw.trim()}</pre>
+                                  )}
+                                  {(msg.thinking.steps || []).map((step, sIdx) => {
                                     const StepIcon =
                                       step.kind === 'cmd'
                                         ? Terminal
@@ -3991,6 +4017,16 @@ export default function App() {
 
         {/* Right rail: separate icons for the browser and for task progress / outputs / context */}
         <nav aria-label="Side panel" className="hidden md:flex flex-col items-center gap-1 w-11 py-2.5 bg-[#F8F9FC] border-l border-indigo-100/80 shrink-0">
+          <button onClick={() => setIsNotificationsOpen((v) => !v)} aria-pressed={isNotificationsOpen} aria-label={`Alerts${unreadNotificationsCount ? `, ${unreadNotificationsCount} new` : ''}`} title="Alerts"
+            className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition ${isNotificationsOpen ? 'bg-white text-[#635BFF] shadow-2xs border border-indigo-100' : 'text-slate-500 hover:text-[#635BFF] hover:bg-indigo-50/70'}`}>
+            <Bell className="w-4 h-4" />
+            {unreadNotificationsCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
+                {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+              </span>
+            )}
+          </button>
+          <div className="w-6 my-1 border-t border-indigo-100" />
           {[
             { mode: 'overview', label: 'Tasks, outputs & context', icon: ListChecks },
             { mode: 'browser', label: 'Browser', icon: Globe },
@@ -4004,16 +4040,7 @@ export default function App() {
               </button>
             );
           })}
-          <div className="flex-1" />
-          <button onClick={() => setIsNotificationsOpen((v) => !v)} aria-pressed={isNotificationsOpen} aria-label={`Alerts${unreadNotificationsCount ? `, ${unreadNotificationsCount} new` : ''}`} title="Alerts"
-            className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition ${isNotificationsOpen ? 'bg-white text-[#635BFF] shadow-2xs border border-indigo-100' : 'text-slate-500 hover:text-[#635BFF] hover:bg-indigo-50/70'}`}>
-            <Bell className="w-4 h-4" />
-            {unreadNotificationsCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
-                {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
-              </span>
-            )}
-          </button>
+
         </nav>
       </div>
     </div>

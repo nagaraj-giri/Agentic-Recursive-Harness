@@ -1,0 +1,536 @@
+{
+  "repo_path": "C:\\Users\\nagaraj\\Desktop\\app\\arh",
+  "repo_label": "arh",
+  "generated_at": "2026-12-01T11:34:43Z",
+  "duration": "1.032334s",
+  "extractors": [
+    "manifests",
+    "mdintent",
+    "python",
+    "typescript",
+    "rust"
+  ],
+  "explainers": [
+    "cycles",
+    "layers",
+    "crossrepo",
+    "coverage",
+    "unused-routes",
+    "domain",
+    "query-loops",
+    "dead-methods",
+    "entry-points",
+    "messaging-coverage",
+    "god-class",
+    "hotspots",
+    "dependency-depth",
+    "exported-surface",
+    "complexity-outliers",
+    "intent",
+    "constraints",
+    "vendored-candidates",
+    "import-closure",
+    "package-metrics",
+    "dead-code",
+    "performance"
+  ],
+  "renderers": [
+    "llm_context"
+  ],
+  "file_hashes": [
+    {
+      "path": "ui-react/src/md.ts",
+      "hash": "3d85e1e351e4fccc1f38ae58c367ceaae235bbcd1587f91f99041bfd7145909b",
+      "mod_time": "2026-12-01T09:47:50Z"
+    },
+    {
+      "path": "build.log",
+      "hash": "1840e0a59fba3891a03c1a1bea4fd69c58122e09e53c8ee85a852d48e03d17e3",
+      "mod_time": "2026-12-01T11:29:45Z"
+    },
+    {
+      "path": "osar-eval/faithful-home.png",
+      "hash": "67f0aa1d60d804c0335cea81b177d3c1415dbe4888a63b339650142866e34ffd",
+      "mod_time": "2026-12-01T10:26:47Z"
+    },
+    {
+      "path": "osar-eval/inspect_ui.py",
+      "hash": "e902ed67aedc33ca6933abd43c63b2dd44f4e071bc4049f77546ec1d592edebc",
+      "mod_time": "2026-12-01T08:07:07Z"
+    },
+    {
+      "path": "ui-react/src/App.tsx",
+      "hash": "b01969fbc2e74da969ac7e715b319c87f069551b8199d98291ae994878a3e109",
+      "mod_time": "2026-12-01T11:29:17Z"
+    },
+    {
+      "path": "osar-eval/arh-ui-chart.png",
+      "hash": "5dded7a0c567b4a46f79655c1c3bfb530c89a15173dbe6827bf7f9bb2ec953d4",
+      "mod_time": "2026-12-01T08:43:32Z"
+    },
+    {
+      "path": "osar-eval/faithful_e2e.py",
+      "hash": "945ad8e42b68ba0a44e0012538f8c9357189ba7fe5b30ff9f2fbaf6187250509",
+      "mod_time": "2026-12-01T10:25:45Z"
+    },
+    {
+      "path": "osar-eval/panel_e2e.py",
+      "hash": "8419def016eca5b339a777774465381c09e7feec7d72f54fcc812d43369b7d19",
+      "mod_time": "2026-12-01T11:33:35Z"
+    },
+    {
+      "path": "osar-eval/sse2.txt",
+      "hash": "b14bfc4a0b3816aa44653e4041805b502cf77f63231903a6428a1589f3a14b2f",
+      "mod_time": "2026-11-30T20:58:58Z"
+    },
+    {
+      "path": "osar-eval/ui_e2e_react.py",
+      "hash": "d59834a66b080565619ca136714d54a0e78f9488e5fc59270d0e6c8555f450bf",
+      "mod_time": "2026-12-01T09:51:49Z"
+    },
+    {
+      "path": "src-tauri/build.rs",
+      "hash": "487059eaf8a947b80f20a9aacac038a5047b2ad69d2401b827376c67d6fe847f",
+      "mod_time": "2026-11-30T20:49:09Z"
+    },
+    {
+      "path": "ui-react/src/store.ts",
+      "hash": "dd21ee3d788ceb07897732edd5e5ccbe85aeb1c713062c488e75607112f8fdb8",
+      "mod_time": "2026-12-01T09:47:50Z"
+    },
+    {
+      "path": ".gitignore",
+      "hash": "4a768b9f5fda37067e6d8a995d3ec215f2463e6fe1a4608ab010f7ba5f6297f3",
+      "mod_time": "2026-12-01T11:12:20Z"
+    },
+    {
+      "path": "arh-memory/src/lib.rs",
+      "hash": "c10d5177c580a4a4c2f64caad328fd46bf963755c9dede4312903a8cec260e78",
+      "mod_time": "2026-12-01T10:29:48Z"
+    },
+    {
+      "path": "osar-eval/diag_mem.py",
+      "hash": "49ba55c2acb097fb3e4db14e4d3a22b3d10c8d9a6f454d1ea6f2dedcb30cd173",
+      "mod_time": "2026-12-01T10:12:30Z"
+    },
+    {
+      "path": "osar-eval/home/osar.db",
+      "hash": "0b6132e373762b9cd1b03dc5e4ec2a013dc72e6357fc1337350b20b37593a25a",
+      "mod_time": "2026-11-30T20:38:19Z"
+    },
+    {
+      "path": "src-tauri/gen/schemas/windows-schema.json",
+      "hash": "22a59fe7bec70a30c0c1f20bd5bf5f0bf0ad48ab8b9d69247284fa3ec2b0b106",
+      "mod_time": "2026-11-30T21:28:07Z"
+    },
+    {
+      "path": "src-tauri/tauri.conf.json",
+      "hash": "6e9b45a4f361c02bfbfe16b0e0e139434d80710a744564af08f88f451e0b61e5",
+      "mod_time": "2026-12-01T09:51:20Z"
+    },
+    {
+      "path": "ui-react/src/Chat.tsx",
+      "hash": "c5ac3a7129afa833593a1f4329515820f67ada350ce188cc5a1e59550b4802ba",
+      "mod_time": "2026-12-01T09:49:29Z"
+    },
+    {
+      "path": "ui-react/src/main.tsx",
+      "hash": "6d64ef738d4185c22b804f5ec27ec5adc76d4c90690c91b06557d82961defa57",
+      "mod_time": "2026-12-01T09:47:51Z"
+    },
+    {
+      "path": "osar-eval/task_e2e.py",
+      "hash": "1eafc21c4f1da569dfda0d9ee590a6f4364c1a0a9c087cd4f537a287193cd7e0",
+      "mod_time": "2026-12-01T08:43:55Z"
+    },
+    {
+      "path": "ui/app.js",
+      "hash": "dfd047f73ab9e55cb3229c753a84288519b94a15ccbb6aa60f1bf66f3920a918",
+      "mod_time": "2026-12-01T08:40:46Z"
+    },
+    {
+      "path": "ui-react/package.json",
+      "hash": "b267ae79d3f71ac5a738c4d6b89f770c38927d810cc127a38cbd593b7f6b9b9a",
+      "mod_time": "2026-12-01T09:45:47Z"
+    },
+    {
+      "path": "ui-react/src/Views.tsx",
+      "hash": "1927e7aeda4e9a4bd1514a38c3cddbf1630fc4c513883a75f1269183ab6461a0",
+      "mod_time": "2026-12-01T10:08:46Z"
+    },
+    {
+      "path": "osar-eval/fixtures/demo.slides.html",
+      "hash": "97eacb2f3eb68f4d05a63b6c4765838792b087d797f44dcf72ad0bbd8c2c4308",
+      "mod_time": "2026-12-01T08:41:46Z"
+    },
+    {
+      "path": "osar-eval/panel-nav-collapsed.png",
+      "hash": "8b5439a7d0592c70764acaa8505074a9a0650c3a32b113b68c37196910000d2f",
+      "mod_time": "2026-12-01T11:33:39Z"
+    },
+    {
+      "path": "osar-eval/react-chat.png",
+      "hash": "44a99677a8e23658dcba2bde37e5e3e8518a890a1e1906657a760aa62a8b8378",
+      "mod_time": "2026-12-01T10:22:37Z"
+    },
+    {
+      "path": "osar-eval/ui_e2e.py",
+      "hash": "552eea8cd04eb0f2966e710d27ac63a7acb95a12535b8052ecc357f3a7adbbaf",
+      "mod_time": "2026-12-01T08:42:22Z"
+    },
+    {
+      "path": "src-tauri/capabilities/default.json",
+      "hash": "d994b27f987060f494b639d2d41184b941961ca4dc2affe40e9888e728d31488",
+      "mod_time": "2026-11-30T21:18:27Z"
+    },
+    {
+      "path": "ui-react/src/RightPanel.tsx",
+      "hash": "6a5c4657faadcf9c78e04b38b58ec84e15322ecb321a9e55818d6ab5e2ebcaa1",
+      "mod_time": "2026-12-01T11:29:17Z"
+    },
+    {
+      "path": "ui-react/src/index.css",
+      "hash": "eeddf0eda13aaa72519b6f56547ec16ed6eb613cb9682a4bb9720f5377c7afb0",
+      "mod_time": "2026-12-01T09:47:17Z"
+    },
+    {
+      "path": "osar-eval/arh-ui-chat.png",
+      "hash": "1f5268ba7300925c5de702b1e1f3d39053f97defabb54061806c228af7504ac7",
+      "mod_time": "2026-12-01T08:43:29Z"
+    },
+    {
+      "path": "osar-eval/arh-ui-final.png",
+      "hash": "71f91876206dbc38978ba020053eaaabfe90b1480929e8f2d2b655e95b4951b7",
+      "mod_time": "2026-12-01T08:43:35Z"
+    },
+    {
+      "path": "osar-eval/arh-ui-jobs.png",
+      "hash": "96a746f0deab7ac80c97858aabe4b27be5d5bf296ebf1af9e20f32b06eeab70f",
+      "mod_time": "2026-12-01T08:43:32Z"
+    },
+    {
+      "path": "osar-eval/diag_chart.py",
+      "hash": "67fdbf02f9cb1d3773a04b29802e646525578c7d1929057448d49e38375d40be",
+      "mod_time": "2026-12-01T09:57:07Z"
+    },
+    {
+      "path": "osar-eval/dream_e2e.py",
+      "hash": "bd60af7f55cfef1b28d37ae28018ee8707d3361dfb810610b8bf611d668be305",
+      "mod_time": "2026-12-01T10:42:59Z"
+    },
+    {
+      "path": "osar-eval/home/osar.db-wal",
+      "hash": "5d50f2d08be856fbeb5c2c4ef811a726fe4063a232d583fe810d2037d0d6d852",
+      "mod_time": "2026-11-30T21:00:01Z"
+    },
+    {
+      "path": "osar-eval/home/token",
+      "hash": "1395ccacc067e426d0822b12e3be1f4942cf766c4bee8de5a6705195f0494066",
+      "mod_time": "2026-11-30T20:38:19Z"
+    },
+    {
+      "path": "osar-eval/make_icon.py",
+      "hash": "b966f529630b7a75d41a77476f7d2443c6e639bdc2699e330b1ef1fa7b48a2d7",
+      "mod_time": "2026-11-30T20:49:20Z"
+    },
+    {
+      "path": "osar-eval/sse_capture.txt",
+      "hash": "c7bb47635ae6838e8262348834f539e9cb765e8bc6cbdfc6696d714df6ba195f",
+      "mod_time": "2026-11-30T20:55:50Z"
+    },
+    {
+      "path": "osar-eval/wire_wal_fix.py",
+      "hash": "a827e121cd5f47a7f261273faf561b57614122abf233d51200efdd3cc5a15011",
+      "mod_time": "2026-12-01T06:07:17Z"
+    },
+    {
+      "path": "ui-react/src/api.ts",
+      "hash": "e025d9418991b6b88b76ffa7d601ea2a9ab34e7ecc54a7e91c72a79d46dff7e8",
+      "mod_time": "2026-12-01T10:51:52Z"
+    },
+    {
+      "path": "ui-react/vite.config.ts",
+      "hash": "b8155efa0e6e6bb31d88f07d6546be1cb9cdba46d94035fdf55fa944a106e185",
+      "mod_time": "2026-12-01T09:45:47Z"
+    },
+    {
+      "path": "build.ps1",
+      "hash": "38d9d4e01cfee5bc4cb06fdcf683f3c76a602ceee856822f0930f4ea69ba6361",
+      "mod_time": "2026-12-01T11:24:03Z"
+    },
+    {
+      "path": "osar-eval/fixtures/revenue.echarts.json",
+      "hash": "a88be56ba9165fa670a4fa94e61bddf0b6249773ea06781e1ecd35dcf1589be6",
+      "mod_time": "2026-12-01T08:41:45Z"
+    },
+    {
+      "path": "osar-eval/react-dream.png",
+      "hash": "67f0aa1d60d804c0335cea81b177d3c1415dbe4888a63b339650142866e34ffd",
+      "mod_time": "2026-12-01T10:43:13Z"
+    },
+    {
+      "path": "osar-eval/home/config.json",
+      "hash": "95d1dbe83ad24ab136c37ca7146c1a21bf65c6e75f744800c90d720df76ef6c4",
+      "mod_time": "2026-11-30T20:38:19Z"
+    },
+    {
+      "path": "osar-eval/home/jobs/job_01a22e34fe45717a953f2964cf5e7cee/hello.html",
+      "hash": "f8029ea2c1eedf0e2d177014e5ceb3e446ddadfbe7fbe6f9ec1e548a6efd461a",
+      "mod_time": "2026-11-30T20:46:51Z"
+    },
+    {
+      "path": "osar-eval/panel-home.png",
+      "hash": "c3085f825bad471bd52e6b92648578c0e60c62592ff51a20ef08eadeb6c81c46",
+      "mod_time": "2026-12-01T11:33:38Z"
+    },
+    {
+      "path": "osar-eval/react-memory.png",
+      "hash": "703b8330b8d42654e8c40c72573d5a1b2cefafb63d5c83afa50aecb2af47596d",
+      "mod_time": "2026-12-01T10:15:12Z"
+    },
+    {
+      "path": "osar-eval/reasoning_e2e_v2.py",
+      "hash": "3a5407a8e572eaf6ebaf6ee19b48f3a08e08f56e5feacfc91eeeb086c5dcba67",
+      "mod_time": "2026-12-01T10:52:37Z"
+    },
+    {
+      "path": "src-tauri/Cargo.toml",
+      "hash": "4c734935648265f08934a7f81e38e0da589d4423abcabb0a2580565cdb85f816",
+      "mod_time": "2026-12-01T11:23:33Z"
+    },
+    {
+      "path": "src-tauri/gen/schemas/acl-manifests.json",
+      "hash": "24ed7f2dc30dd184de34c4a542317eb9a610a04ff4c545f3b7e2e6df1d8410a0",
+      "mod_time": "2026-11-30T21:28:07Z"
+    },
+    {
+      "path": "ui/chart-viewer.html",
+      "hash": "791c21f364d8c08c6931842e9b9cd62451a94c17ff033526f8f9266811334829",
+      "mod_time": "2026-12-01T08:40:29Z"
+    },
+    {
+      "path": "osar-eval/react-memory-chat.png",
+      "hash": "e51cc9d656cd9b7c6fb95b16cd16b1038afcd3ccb9c64b55e97d1aa4743b7eef",
+      "mod_time": "2026-12-01T10:15:10Z"
+    },
+    {
+      "path": "osar-eval/ui_refine_e2e.py",
+      "hash": "39d60570886a711a5ac54c96bf82e19647ecffc7855ddbf8cf8b04b18824f4d6",
+      "mod_time": "2026-12-01T10:54:22Z"
+    },
+    {
+      "path": "ui-react/public/chart-viewer.html",
+      "hash": "cfd41fab6f4a1e95270c6ed61a15d1d4634908a66560195c7b5876b7186f4eab",
+      "mod_time": "2026-12-01T09:54:54Z"
+    },
+    {
+      "path": "osar-eval/arh-ui-slides.png",
+      "hash": "0550ba782d869848a85b0a06697b46543854ef9ac1c6bef89caf66bfbe6308bc",
+      "mod_time": "2026-12-01T08:43:33Z"
+    },
+    {
+      "path": "osar-eval/mem_e2e.py",
+      "hash": "fedc1b14bffffd7eedacf51c265a3e995748e78b3187e047329a699222444602",
+      "mod_time": "2026-12-01T10:13:13Z"
+    },
+    {
+      "path": "osar-eval/react-home.png",
+      "hash": "857b669e45cf8db9a2c1e5081808775ad38fe40dd350018c9949704b1a8ebe1b",
+      "mod_time": "2026-12-01T10:22:26Z"
+    },
+    {
+      "path": "osar-eval/reasoning_e2e.py",
+      "hash": "540b7d0b1d7603134c49e621e24b47e8ff57c573eeb6a6667334816a64a8521b",
+      "mod_time": "2026-12-01T09:39:47Z"
+    },
+    {
+      "path": "osar-eval/wire_data.py",
+      "hash": "8ecc111ef3362493415eb1ece19121b4d8d78f880bba568a692a1e1f6a150c2e",
+      "mod_time": "2026-12-01T06:06:38Z"
+    },
+    {
+      "path": "src-tauri/icons/icon.ico",
+      "hash": "97b822def9b5e0514edc3c101b4a82a82664b2c8bc53d7a4a398ec1837152c31",
+      "mod_time": "2026-11-30T20:49:26Z"
+    },
+    {
+      "path": "arh-memory/Cargo.toml",
+      "hash": "7aeafca35210fcc4d89c37b1cd90fcc61fb4164204eedc8d16b36cd5fbf705d9",
+      "mod_time": "2026-12-01T10:28:56Z"
+    },
+    {
+      "path": "osar-eval/arh-ui-initial.png",
+      "hash": "acf52506bda74590c0b4e7481706b74b4a709ea8702dae7828f09fbe033b980a",
+      "mod_time": "2026-12-01T08:43:19Z"
+    },
+    {
+      "path": "ui-react/tsconfig.json",
+      "hash": "53e05bcaa43b97c773368e4b08a84d82a8156f58bfe23e908714c578a7e1e5bc",
+      "mod_time": "2026-12-01T09:45:49Z"
+    },
+    {
+      "path": "README.md",
+      "hash": "bb55b21bd9506458dbffc136c85d6c2a388ddb5794e8b7225a22e2dc14dbd1c0",
+      "mod_time": "2026-12-01T10:43:29Z"
+    },
+    {
+      "path": "osar-eval/faithful-chat.png",
+      "hash": "3d3035cc8f79d75f5a2916396591122cd25dc8dba939e05673cafb8f2992905c",
+      "mod_time": "2026-12-01T10:28:09Z"
+    },
+    {
+      "path": "osar-eval/plugin_probe.py",
+      "hash": "f7b239ad023d527101efb27f6501da44378ea1bff3513cec0094c44465ace535",
+      "mod_time": "2026-11-30T20:35:38Z"
+    },
+    {
+      "path": "osar-eval/react-chart.png",
+      "hash": "f0c2ff00dc97f8d4d4b99dbe5fe607bd5f95c2d513e5ad05a4c07dc961ff9e82",
+      "mod_time": "2026-12-01T10:22:38Z"
+    },
+    {
+      "path": "src-tauri/src/main.rs",
+      "hash": "ca080deb2e4b24b658c64d555edaf0b432e9d3896f37072b845c0ec1ee714438",
+      "mod_time": "2026-12-01T11:23:33Z"
+    },
+    {
+      "path": "ui/style.css",
+      "hash": "08d4ef0cb4fdb536b0a7a9caebf2f3351fe05c363db4ccc1caf0359040f45617",
+      "mod_time": "2026-11-30T21:22:16Z"
+    },
+    {
+      "path": "ui-react/index.html",
+      "hash": "b215b8bb164289c873fb6c90ade7628ed042e85acc54b1534a5f099f64327217",
+      "mod_time": "2026-12-01T09:45:49Z"
+    },
+    {
+      "path": "ui-react/package-lock.json",
+      "hash": "cb2ece9dabcba034dae169146e3af3506c27a0a1c08816801c254c7b0b2d5571",
+      "mod_time": "2026-12-01T09:47:05Z"
+    },
+    {
+      "path": "osar-eval/live_test.py",
+      "hash": "04a78f2173c28ae95c453c3a7016bedd731f05cd6676455a62b4f8e41293f47a",
+      "mod_time": "2026-11-30T20:49:40Z"
+    },
+    {
+      "path": "src-tauri/gen/schemas/desktop-schema.json",
+      "hash": "22a59fe7bec70a30c0c1f20bd5bf5f0bf0ad48ab8b9d69247284fa3ec2b0b106",
+      "mod_time": "2026-11-30T21:28:07Z"
+    },
+    {
+      "path": "arh-memory/Cargo.lock",
+      "hash": "a724604bc431b47ac549f8e77824091abf5520e6e557e99f7e73b57c6d1bb09f",
+      "mod_time": "2026-12-01T10:30:00Z"
+    },
+    {
+      "path": "osar-eval/home/osar.db-shm",
+      "hash": "6cb70841dad646c1d372d402ae4bf14d73a1b045e176b4fc2244a9caf094864b",
+      "mod_time": "2026-11-30T20:38:27Z"
+    },
+    {
+      "path": "src-tauri/Cargo.lock",
+      "hash": "f09e1b88f93a68500332c6c10ae39a96a0c6b1a9cd6fca1f79149362effb841e",
+      "mod_time": "2026-12-01T10:37:43Z"
+    },
+    {
+      "path": "ui/index.html",
+      "hash": "cdf7e838a6532b5928d1a957029c664278acfbe197874a44407901295b596bae",
+      "mod_time": "2026-11-30T21:20:05Z"
+    },
+    {
+      "path": "osar-eval/REPORT.md",
+      "hash": "53eb702b7dca05735ab49b20220e417bb7608ffc11c7de08e9ff656528768d67",
+      "mod_time": "2026-12-01T08:11:44Z"
+    },
+    {
+      "path": "src-tauri/gen/schemas/capabilities.json",
+      "hash": "423457051796da34b32d85571bd69757893804cbdc439de7f70f518d5dd6b3e7",
+      "mod_time": "2026-11-30T21:28:07Z"
+    },
+    {
+      "path": "ui-react/src/App.real.tsx.bak",
+      "hash": "e8026870b10150c6135f4147b25a04b5b860d3522f1efe486ac69fec9e167506",
+      "mod_time": "2026-12-01T09:48:55Z"
+    }
+  ],
+  "fact_count": 511,
+  "insight_count": 26,
+  "enola_version": "0.4.21",
+  "snapshot_id": "sha256:889b0d92843580d630f0c217ca72b9c15f2498fe93a07f00bc0ce4eba654e239",
+  "config_hash": "sha256:73d78ea79f51e19979d4c7d00bd9463ae684ebcb909116abad86675323c32c05",
+  "extractor_version": "v270",
+  "files_seen": 83,
+  "files_parsed": 36,
+  "source_bytes": 472081,
+  "dirs_skipped": 8,
+  "skipped_sample": [
+    ".git/ (glob: **/.git/**)",
+    "arh-memory/target/ (glob: **/target/**)",
+    "src-tauri/target/ (glob: **/target/**)",
+    "ui/vendor/ (glob: **/vendor/**)",
+    "ui-react/dist/ (glob: **/dist/**)",
+    "ui-react/node_modules/ (glob: **/node_modules/**)",
+    "ui-react/public/vendor/ (glob: **/vendor/**)",
+    "vendor/ (glob: **/vendor/**)"
+  ],
+  "ignore_glob_hash": "sha256:7523cc6397a498e151125a682d28fbf6df20c6f51f6dfaf18fd8f5239a20d2d8",
+  "heuristic_insights": 26,
+  "coverage": {
+    "services_total": 0,
+    "coverage_gaps": 0,
+    "unresolved_edges": 0,
+    "extractors_reporting": 1,
+    "extraction_unresolved": 9
+  },
+  "census": {
+    "files_walked": 83,
+    "parsed": 36,
+    "excluded_by_ignore": 0,
+    "excluded_by_kind": 38,
+    "excluded_kinds": {
+      "(no extension)": 1,
+      ".bak": 1,
+      ".css": 2,
+      ".db": 1,
+      ".db-shm": 1,
+      ".db-wal": 1,
+      ".gitignore": 1,
+      ".ico": 1,
+      ".json": 9,
+      ".log": 1,
+      ".png": 16,
+      ".ps1": 1,
+      ".txt": 2
+    },
+    "skipped_with_cause": 9,
+    "top_skip_causes": [
+      {
+        "cause": "claimed by typescript, no facts emitted",
+        "count": 6
+      },
+      {
+        "cause": "claimed by manifests, no facts emitted",
+        "count": 3
+      }
+    ]
+  },
+  "output_hashes": {
+    "facts.jsonl": "sha256:082563dc7b012fa03326a2b5b22771f939ffce99e02b22e140129a8dd4eb9d22",
+    "insights.json": "sha256:b6f7a9c97a859924b604f82ccfb2eb847a85cc81cce33be5494a94c2e444d8c3",
+    "llm_context.md": "sha256:48ac828a1cd54fb1de342a0eb6c7d7fb34cf3df6f67d39320097921bdc385f8d"
+  },
+  "unseen": {
+    "files_excluded_by_ignore": 0,
+    "dirs_excluded_by_ignore": 8,
+    "outside_graph": {
+      "imports": 112
+    },
+    "outside_graph_prefixes": {
+      "@tauri-apps/api": 2,
+      "react-dom": 1
+    },
+    "dead_exemptions": 0,
+    "dynamic_feature_classes": 0
+  }
+}

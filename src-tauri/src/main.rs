@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod reasoning;
+mod spaces;
+
 use async_trait::async_trait;
 use osar_core::{Agent, Ctx, Host, ItemRef, Job, JobItems, LlmRequest, Mention, Message, Principal, Risk, Role, SurfaceKind, Thread, Tool, ToolResult, WorkRequest};
 use osar_runtime::Runtime;
@@ -10,6 +13,8 @@ use tauri::{Emitter, Manager, State};
 struct ArhState {
     rt: Arc<Runtime>,
     mem: Arc<arh_memory::MemoryEngine>,
+    spaces: Arc<spaces::Spaces>,
+    data_dir: std::path::PathBuf,
 }
 
 /// ARH is the Host: job items live in the app, replies post into the UI thread.
@@ -287,6 +292,16 @@ async fn audit(s: State<'_, ArhState>, limit: Option<u32>) -> Result<Value, Stri
 }
 
 /// Read a job artifact, confined to the job's workdir.
+/// Read a job output as text ("<job_id>/<relative path>"), confined to that job's folder.
+fn read_job_file(rt: &Runtime, job_id: &str, path: &str) -> Result<String, String> {
+    let wd = rt.workdir(job_id);
+    let real = std::fs::canonicalize(wd.join(path)).map_err(err)?;
+    let root = std::fs::canonicalize(&wd).map_err(err)?;
+    if !real.starts_with(&root) { return Err("path escapes the job folder".into()); }
+    if std::fs::metadata(&real).map_err(err)?.len() > 2_000_000 { return Err("file too large".into()); }
+    Ok(String::from_utf8_lossy(&std::fs::read(&real).map_err(err)?).to_string())
+}
+
 #[tauri::command]
 async fn read_artifact(s: State<'_, ArhState>, job_id: String, path: String) -> Result<Value, String> {
     let wd = s.rt.workdir(&job_id);
@@ -309,7 +324,7 @@ async fn read_artifact(s: State<'_, ArhState>, job_id: String, path: String) -> 
 static ACTIVE_CHATS: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
 
 #[tauri::command]
-async fn chat_stream(s: State<'_, ArhState>, app: tauri::AppHandle, chat_id: String, messages: Vec<Message>, provider: Option<String>, model: Option<String>, effort: Option<String>) -> Result<Value, String> {
+async fn chat_stream(s: State<'_, ArhState>, app: tauri::AppHandle, chat_id: String, messages: Vec<Message>, provider: Option<String>, model: Option<String>, effort: Option<String>, space_id: Option<String>) -> Result<Value, String> {
     {
         let mut g = ACTIVE_CHATS.lock().unwrap_or_else(|e| e.into_inner());
         let set = g.get_or_insert_with(Default::default);
@@ -329,10 +344,18 @@ async fn chat_stream(s: State<'_, ArhState>, app: tauri::AppHandle, chat_id: Str
     let mut msgs = messages;
     let last_user = msgs.iter().rev().find(|m| m.role == Role::User).map(|m| m.content.clone()).unwrap_or_default();
     let mut sys = String::from("You are ARH, a helpful assistant running locally in the user's agent harness. You share one unified memory with the user's agents. Use markdown. Default to SHORT & CRISP answers to save tokens; offer to explain in long form, and only give detailed or comprehensive answers when the user explicitly asks. For reasoning questions, give the answer with the brief key steps; show full step-by-step reasoning only when asked. Watch for hidden real-world constraints and false premises instead of answering literally.");
-    // Reasoning scaffolds: lift answer quality regardless of the underlying model.
-    sys.push_str("\n\nREASONING DISCIPLINE:\n- Quantitative: define quantities, compute step by step, sanity-check the result. Beware classic traps: parallelism (N machines make N widgets in the SAME time, not scaled), asymmetric percentages (+20% then -20% does NOT return to the original), unit mismatches (minutes vs seconds), and greedy-vs-optimal strategies.\n- Real-world: identify hidden physical prerequisites before answering literally (e.g. to wash a car you must bring the car; a dead phone cannot screenshot; a spare key locked inside is unreachable).\n- Logic: track state carefully; infer what each statement implies rather than guessing.\n- Lead with the answer, then a brief justification. If unsure, say so rather than fabricating.");
+    // Chat inside a space: its instructions, goal and context files come first.
+    if let Some(sid) = space_id.as_deref().filter(|x| !x.is_empty()) {
+        let rt2 = s.rt.clone();
+        let reader = move |p: &str| p.split_once('/').and_then(|(j, f)| read_job_file(&rt2, j, f).ok());
+        if let Some(ctx) = s.spaces.prompt_context(sid, &reader) { sys.push_str("\n\n"); sys.push_str(&ctx); }
+    }
     let effort = effort.unwrap_or_else(|| "Medium".into());
-    let high_effort = effort == "High" || effort == "Max";
+    // Reasoning scaffold: routed playbook (only the checklists this question needs).
+    let playbook = reasoning::load_playbook(&s.data_dir);
+    let kinds = reasoning::classify(&last_user);
+    sys.push_str("\n\n");
+    sys.push_str(&reasoning::system_block(&playbook, &kinds, &effort));
     // Memory-augmented prompting: always-on profile + only-relevant memories.
     if let Ok(profile) = s.mem.profile("local") {
         if !profile.trim().is_empty() { sys.push_str("\n\nUSER PROFILE (always-on):\n"); sys.push_str(&profile); }
@@ -368,32 +391,21 @@ async fn chat_stream(s: State<'_, ArhState>, app: tauri::AppHandle, chat_id: Str
     }));
     let mem = s.mem.clone();
     let dream_user = last_user.clone();
-    let high = high_effort;
     let question = last_user.clone();
     tauri::async_runtime::spawn(async move {
         let cid = chat_id.clone();
         let h = app.clone();
         let on_chunk = move |t: String| {
-            let _ = h.emit("chat://delta", json!({"chat_id": cid, "text": t}));
+            let _ = h.emit_to("main", "chat://delta", json!({"chat_id": cid, "text": t}));
         };
-        // High/Max effort: generate -> verify/reflect -> emit corrected final. Else: stream directly.
-        let result = if high {
-            match rt.llm.chat(&agent, req.clone(), &cx).await {
-                Ok(resp) => {
-                    let text = verify_answer(&rt, &agent, &cx, &question, &resp.text).await.unwrap_or(resp.text.clone());
-                    let chars: Vec<char> = text.chars().collect();
-                    for chunk in chars.chunks(40) {
-                        on_chunk(chunk.iter().collect::<String>());
-                    }
-                    Ok(osar_core::LlmResponse { text, model: resp.model, json: None, usage: resp.usage })
-                }
-                Err(e) => Err(e),
-            }
-        } else {
-            rt.llm.chat_stream(&agent, req, &cx, &on_chunk).await
+        let (h2, cid2) = (app.clone(), chat_id.clone());
+        let on_think = move |t: String, kind: &str| {
+            let _ = h2.emit_to("main", "chat://thinking", json!({"chat_id": cid2, "kind": kind, "text": t}));
         };
+        let result = reason_answer(&rt, &agent, &cx, req, &question, &kinds, &playbook, &effort, Some(&on_chunk), Some(&on_think)).await;
         match result {
-            Ok(resp) => {
+            Ok((resp, info)) => {
+                let _ = app.emit_to("main", "chat://context", json!({"chat_id": chat_id, "kind": "reasoning", "verified": info["verified"], "changed": info["changed"], "checks": info}));
                 let _ = app.emit("chat://done", json!({"chat_id": chat_id, "text": resp.text, "model": resp.model, "usage": resp.usage}));
                 // Dreaming: asynchronously extract durable memories from this exchange.
                 let rt2 = rt.clone();
@@ -414,22 +426,111 @@ async fn chat_stream(s: State<'_, ArhState>, app: tauri::AppHandle, chat_id: Str
     Ok(json!({"ok": true, "chat_id": ret_id}))
 }
 
-/// Reasoning scaffold: a verifier pass that checks an answer for arithmetic/logic/constraint errors
-/// and returns a corrected version (or the original if already correct). Used at High/Max effort.
-async fn verify_answer(rt: &Arc<Runtime>, agent: &Agent, cx: &Ctx, question: &str, answer: &str) -> Option<String> {
-    let prompt = format!(
-        "You are a rigorous verifier. Check the ANSWER to the QUESTION for correctness: arithmetic, logic, hidden real-world constraints, and false premises. If it is correct, return it UNCHANGED. If it has an error, return a corrected, concise answer. Return ONLY the final answer text, no preamble or explanation of your verification.\n\nQUESTION: {question}\n\nANSWER: {answer}"
-    );
-    let req = LlmRequest {
-        messages: vec![Message::system("You verify and correct answers. Output only the final answer."), Message::user(prompt)],
-        max_tokens: Some(2048),
-        timeout_secs: Some(120),
-        ..Default::default()
-    };
-    match rt.llm.chat(agent, req, cx).await {
-        Ok(r) if !r.text.trim().is_empty() => Some(r.text),
-        _ => None,
+/// The reasoning pipeline, shared by chat and the eval command.
+/// Low/Medium: one streamed call, hidden <work> section stripped.
+/// High: draft -> calculator check -> verifier -> final.  Max: 3 drafts -> majority -> verifier -> final.
+/// Plain conversation (no reasoning kind) always takes the cheap path.
+#[allow(clippy::too_many_arguments)]
+async fn reason_answer(rt: &Arc<Runtime>, agent: &Agent, cx: &Ctx, req: LlmRequest, question: &str, kinds: &[reasoning::Kind],
+    playbook: &str, effort: &str, on_chunk: Option<&(dyn Fn(String) + Send + Sync)>, on_think: Option<&(dyn Fn(String, &str) + Send + Sync)>) -> osar_core::Result<(osar_core::LlmResponse, Value)> {
+    let deep = !kinds.is_empty() && (effort == "High" || effort == "Max");
+    // read-only thinking for the UI: steps (kind "step") and raw working text (kind "text")
+    let step = |t: &str| if let Some(th) = on_think { th(t.to_string(), "step"); };
+    if !kinds.is_empty() { step(&format!("Question type: {}", kinds.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", "))); }
+    if !deep {
+        let filt = std::sync::Mutex::new(reasoning::WorkFilter::default());
+        let resp = match on_chunk {
+            Some(f) => {
+                let pass = |t: String| {
+                    let (vis, think) = filt.lock().unwrap_or_else(|e| e.into_inner()).split(&t);
+                    if !think.is_empty() { if let Some(th) = on_think { th(think, "text"); } }
+                    if !vis.is_empty() { f(vis); }
+                };
+                let r = rt.llm.chat_stream(agent, req, cx, &pass).await?;
+                let (rest, think) = filt.lock().unwrap_or_else(|e| e.into_inner()).finish_split();
+                if !think.is_empty() { if let Some(th) = on_think { th(think, "text"); } }
+                if !rest.is_empty() { f(rest); }
+                r
+            }
+            None => rt.llm.chat(agent, req, cx).await?,
+        };
+        let issues = reasoning::arithmetic_issues(&resp.text).len();
+        if issues > 0 { step(&format!("Calculator flagged {issues} arithmetic slip(s) in the working")); }
+        let text = reasoning::strip_work(&resp.text);
+        return Ok((osar_core::LlmResponse { text, ..resp }, reasoning::summary(kinds, effort, false, false, issues, 1)));
     }
+    let n = if effort == "Max" { 3 } else { 1 };
+    let mut drafts: Vec<String> = vec![];
+    let mut usage = osar_core::Usage::default();
+    let mut model = String::new();
+    let mut issues: Vec<String> = vec![];
+    for i in 0..n {
+        let mut r = req.clone();
+        if i > 0 { r.temperature = Some(0.8); }
+        step(&if n > 1 { format!("Writing draft {} of {n}", i + 1) } else { "Writing a draft".to_string() });
+        let resp = rt.llm.chat(agent, r, cx).await?;
+        usage.input_tokens += resp.usage.input_tokens; usage.output_tokens += resp.usage.output_tokens;
+        model = resp.model.clone();
+        let wk = reasoning::work_text(&resp.text);
+        if !wk.is_empty() { if let Some(th) = on_think { th(format!("{}{wk}\n", if n > 1 { format!("[draft {}]\n", i + 1) } else { String::new() }), "text"); } }
+        let found = reasoning::arithmetic_issues(&resp.text);
+        if !found.is_empty() { step(&format!("Calculator: {}", found.join("; "))); }
+        issues.extend(found);
+        drafts.push(reasoning::strip_work(&resp.text));
+    }
+    let draft = reasoning::majority(&drafts).clone();
+    if n > 1 { step(&format!("Majority answer: {}", reasoning::answer_key(&draft))); }
+    step("Checking the draft against the playbook");
+    let vreq = LlmRequest {
+        messages: vec![Message::system("You are a careful checker. Output only the final answer for the user."), Message::user(reasoning::verifier_prompt(question, &draft, kinds, playbook, &issues))],
+        max_tokens: Some(2048), timeout_secs: Some(180), ..Default::default()
+    };
+    let (final_text, verified) = match rt.llm.chat(agent, vreq, cx).await {
+        Ok(v) => { usage.input_tokens += v.usage.input_tokens; usage.output_tokens += v.usage.output_tokens;
+            let t = reasoning::strip_work(&v.text); if t.trim().is_empty() { (draft.clone(), false) } else { (t, true) } }
+        Err(_) => (draft.clone(), false),
+    };
+    let changed = verified && reasoning::answer_key(&final_text) != reasoning::answer_key(&draft);
+    step(if !verified { "Check skipped (checker unavailable)" } else if changed { "Check found a problem and corrected the answer" } else { "Check passed" });
+    if let Some(f) = on_chunk {
+        let chars: Vec<char> = final_text.chars().collect();
+        for c in chars.chunks(40) { f(c.iter().collect()); }
+    }
+    Ok((osar_core::LlmResponse { text: final_text, model, json: None, usage }, reasoning::summary(kinds, effort, verified, changed, issues.len(), n)))
+}
+
+/// One-shot answer for the reasoning eval (no memory, no streaming, no dreaming). `scaffold=false` is the raw baseline.
+#[tauri::command]
+async fn ask_once(s: State<'_, ArhState>, question: String, provider: Option<String>, model: Option<String>, effort: Option<String>, scaffold: Option<bool>) -> Result<Value, String> {
+    let agent = Agent { id: "arh-eval".into(), name: "Eval".into(), provider: provider.unwrap_or_default(), model: model.unwrap_or_default(), ..Default::default() };
+    let effort = effort.unwrap_or_else(|| "Medium".into());
+    let scaffold = scaffold.unwrap_or(true);
+    let playbook = reasoning::load_playbook(&s.data_dir);
+    let kinds = if scaffold { reasoning::classify(&question) } else { vec![] };
+    let mut msgs = vec![];
+    if scaffold {
+        let mut sys = String::from("You are ARH, a helpful assistant. Use markdown.\n\n");
+        sys.push_str(&reasoning::system_block(&playbook, &kinds, &effort));
+        msgs.push(Message::system(sys));
+    }
+    msgs.push(Message::user(question.clone()));
+    let req = LlmRequest { messages: msgs, max_tokens: Some(4096), timeout_secs: Some(300), ..Default::default() };
+    let cx = Ctx { principal: me(), ..Default::default() };
+    let t0 = std::time::Instant::now();
+    let eff = if scaffold { effort.as_str() } else { "Low" };
+    let (resp, info) = reason_answer(&s.rt, &agent, &cx, req, &question, &kinds, &playbook, eff, None, None).await.map_err(err)?;
+    Ok(json!({"text": resp.text, "model": resp.model, "usage": resp.usage, "ms": t0.elapsed().as_millis() as u64, "info": info}))
+}
+
+/// Read or replace the reasoning playbook (the harness's "training" file).
+#[tauri::command]
+async fn reasoning_playbook(s: State<'_, ArhState>, text: Option<String>) -> Result<Value, String> {
+    let p = s.data_dir.join("reasoning.md");
+    if let Some(t) = text {
+        if t.trim().len() < 50 { return Err("playbook is too short".into()); }
+        std::fs::write(&p, t).map_err(err)?;
+    }
+    Ok(json!({"path": p.to_string_lossy(), "text": reasoning::load_playbook(&s.data_dir)}))
 }
 
 /// Dreaming worker: extract atomic facts/preferences from an exchange, link relations, rebuild profile.
@@ -719,7 +820,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let mem = Arc::new(arh_memory::MemoryEngine::with_embedder(data_dir.join("memory.db"), Box::new(arh_memory::OllamaEmbedder::new("nomic-embed-text"))).map_err(|e| format!("memory engine: {e}"))?);
             let _ = mem.decay("local");
-            app.manage(ArhState { rt, mem });
+            let spaces = Arc::new(spaces::Spaces::open(&data_dir).map_err(|e| format!("spaces: {e}"))?);
+            app.manage(ArhState { rt, mem, spaces, data_dir: data_dir.clone() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -730,6 +832,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             list_tools, usage, traces, audit, read_artifact, chat_stream,
             browser_open, browser_bounds, browser_cmd,
             open_external, detect_providers, signin_apps, signin_app, openrouter_signin,
+            space_list, space_get, space_save, space_delete, node_save, node_get, node_delete,
+            space_file_upload, space_file_ref, space_file_remove, space_folder_pick,
+            ask_once, reasoning_playbook,
             mem_add, mem_search, mem_list, mem_profile, mem_rebuild_profile, mem_relate, mem_update, mem_reinforce, mem_forget, mem_decay
         ])
         .build(tauri::generate_context!())?
@@ -850,4 +955,67 @@ async fn openrouter_signin(s: State<'_, ArhState>) -> Result<Value, String> {
     let cfg = osar_llm::ProviderConfig { id: "openrouter".into(), preset: "openrouter".into(), ..Default::default() };
     s.rt.llm.add_provider(cfg, Some(key)).map_err(err)?;
     Ok(json!({"ok": true, "id": "openrouter"}))
+}
+
+// ---------------------------------------------------------------- spaces
+
+#[tauri::command]
+async fn space_list(s: State<'_, ArhState>) -> Result<Value, String> { s.spaces.list() }
+#[tauri::command]
+async fn space_get(s: State<'_, ArhState>, id: String) -> Result<Value, String> { s.spaces.get(&id) }
+#[tauri::command]
+async fn space_save(s: State<'_, ArhState>, space: Value) -> Result<Value, String> { s.spaces.save(&space) }
+#[tauri::command]
+async fn space_delete(s: State<'_, ArhState>, id: String) -> Result<Value, String> { s.spaces.delete(&id)?; Ok(json!({"ok": true})) }
+#[tauri::command]
+async fn node_save(s: State<'_, ArhState>, node: Value) -> Result<Value, String> { s.spaces.node_save(&node) }
+#[tauri::command]
+async fn node_get(s: State<'_, ArhState>, id: String) -> Result<Value, String> { s.spaces.node_get(&id) }
+#[tauri::command]
+async fn node_delete(s: State<'_, ArhState>, id: String) -> Result<Value, String> { s.spaces.node_delete(&id)?; Ok(json!({"ok": true})) }
+#[tauri::command]
+async fn space_file_remove(s: State<'_, ArhState>, id: String) -> Result<Value, String> { s.spaces.remove_file(&id)?; Ok(json!({"ok": true})) }
+
+/// Upload from the PC: the browser reads the file, we receive base64 and keep a private copy.
+#[tauri::command]
+async fn space_file_upload(s: State<'_, ArhState>, space_id: String, name: String, data_b64: String) -> Result<Value, String> {
+    use base64::Engine;
+    if data_b64.len() > 36 * 1024 * 1024 { return Err(format!("{name} is over 25 MB.")); }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data_b64.as_bytes()).map_err(|_| "could not read that file".to_string())?;
+    s.spaces.add_upload(&space_id, &name, &bytes)
+}
+
+/// Add an ARH library output (job/file) or a link as context.
+#[tauri::command]
+async fn space_file_ref(s: State<'_, ArhState>, space_id: String, kind: String, name: String, path: String) -> Result<Value, String> {
+    match kind.as_str() {
+        "library" => { let (j, f) = path.split_once('/').ok_or("bad library path")?; read_job_file(&s.rt, j, f)?; }
+        "link" => { if !(path.starts_with("https://") || path.starts_with("http://")) { return Err("links must start with http(s)://".into()); } }
+        _ => return Err("use the folder picker for folders".into()),
+    }
+    s.spaces.add_ref(&space_id, &kind, &name, &path, 0, None)
+}
+
+/// Native folder picker (Windows), then add the folder as read-only context.
+#[tauri::command]
+async fn space_folder_pick(s: State<'_, ArhState>, space_id: String) -> Result<Value, String> {
+    let picked = tauri::async_runtime::spawn_blocking(pick_folder).await.map_err(err)??;
+    let Some(path) = picked else { return Ok(json!({"cancelled": true})) };
+    let real = spaces::folder_allowed(std::path::Path::new(&path))?;
+    let shown = real.to_string_lossy().trim_start_matches("\\\\?\\").to_string();
+    let name = real.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| shown.clone());
+    s.spaces.add_ref(&space_id, "folder", &name, &shown, 0, None)
+}
+
+fn pick_folder() -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Choose a folder to add as context'; $f.ShowNewFolderButton = $false; $w = New-Object System.Windows.Forms.Form; $w.TopMost = $true; if ($f.ShowDialog($w) -eq 'OK') { [Console]::OutputEncoding = [Text.Encoding]::UTF8; Write-Output $f.SelectedPath }";
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-STA", "-Command", script]).creation_flags(0x08000000).output().map_err(err)?;
+        let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return Ok(if p.is_empty() { None } else { Some(p) });
+    }
+    #[allow(unreachable_code)]
+    Err("folder picker is only available on Windows".into())
 }

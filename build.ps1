@@ -1,4 +1,4 @@
-# Build ARH (UI + Tauri app). Usage: powershell -ExecutionPolicy Bypass -File build.ps1 [-Release] [-Run]
+﻿# Build ARH (UI + Tauri app). Usage: powershell -ExecutionPolicy Bypass -File build.ps1 [-Release] [-Run]
 param([switch]$Release, [switch]$Run)
 $ErrorActionPreference = 'Continue'  # cargo/npm write progress to stderr; exit codes are checked instead
 $root = $PSScriptRoot
@@ -11,6 +11,7 @@ npm.cmd run build
 if ($LASTEXITCODE) { throw 'UI build failed' }
 Pop-Location
 
+if ($Run) { Get-Process arh -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
 $profile = if ($Release) { 'release' } else { 'debug' }
 $exe = "$root\src-tauri\target\$profile\arh.exe"
 # A running exe can't be overwritten but can be renamed: lets us build while the app is open.
@@ -32,3 +33,4 @@ if ($Run) {
   Start-Process $exe -WorkingDirectory "$root\src-tauri"
   Write-Host 'ARH started (CDP on 9223)'
 }
+

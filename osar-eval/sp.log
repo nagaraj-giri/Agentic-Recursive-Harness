@@ -1,0 +1,18 @@
+PASS home search bar removed
+PASS bell is first in rail
+PASS no + New next to Recent Chats
+PASS global search centred  | {'x': 524.7999877929688, 'y': 175.97500610351562, 'width': 466.2750244140625, 'height': 20}
+PASS space opened after create
+PASS space listed in sidebar
+PASS doc, folder, task + subtask stored  | ['doc', 'folder', 'task', 'task']
+PASS doc body saved
+PASS doc moved into folder
+PASS sheet created inside folder
+PASS folder can't move into itself
+PASS space chat follows space instructions (BANANA)  | Hi, I'm ARH. I hope you're doing well.
+
+BANANA
+PASS chat header links back to space
+PASS no page errors
+
+14/14 passed

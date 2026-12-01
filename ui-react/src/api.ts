@@ -65,8 +65,8 @@ export const api = {
   traces: (limit = 100) => inv<any[]>("traces", { limit }),
   audit: (limit = 50) => inv<any>("audit", { limit }),
   artifact: (jobId: string, path: string) => inv<{ path: string; bytes: number; text: string }>("read_artifact", { jobId, path }),
-  chatStream: (chatId: string, messages: { role: string; content: string }[], provider?: string, model?: string, effort?: string) =>
-    inv("chat_stream", { chatId, messages, provider: provider ?? null, model: model ?? null, effort: effort ?? null }),
+  chatStream: (chatId: string, messages: { role: string; content: string }[], provider?: string, model?: string, effort?: string, spaceId?: string) =>
+    inv("chat_stream", { chatId, messages, provider: provider ?? null, model: model ?? null, effort: effort ?? null, spaceId: spaceId ?? null }),
   // memory engine
   memAdd: (text: string, kind?: string, importance?: number) => inv("mem_add", { text, kind: kind ?? null, importance: importance ?? null, expiresAt: null }),
   memSearch: (query: string, limit = 8, includeHistory = false) => inv<any[]>("mem_search", { query, limit, includeHistory }),
