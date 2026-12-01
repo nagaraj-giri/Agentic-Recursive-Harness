@@ -21,7 +21,15 @@ const Chat = icon(<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 
 const Flag = icon(<><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" /><path d="M4 22v-7" /></>);
 const Box = icon(<><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" /><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" /></>);
 const Layers = icon(<><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 17 10 5 10-5" /><path d="m2 12 10 5 10-5" /></>);
-const Send = icon(<><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>);
+const FileI = icon(<><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /></>);
+const Clip = icon(<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />);
+const Plug = icon(<><path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" /></>);
+const LinkI = icon(<><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></>);
+const Brain = icon(<><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" /><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z" /></>);
+const Book = icon(<><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" /></>);
+const Folder = icon(<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />);
+const Chart = icon(<><path d="M3 3v18h18" /><path d="M18 17V9" /><path d="M13 17V5" /><path d="M8 17v-3" /></>);
+export const Send = icon(<><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>);
 
 const KIND = (f) => {
   const n = String(f || '').toLowerCase();
@@ -199,237 +207,185 @@ function Browser({ hidden }) {
 }
 
 // ------------------------------------------------------------------ session tabs
-function JobCard({ job, open, onToggle }) {
-  const [view, setView] = useState(null);
-  useEffect(() => { if (open) api.jobView(job.id).then(setView).catch(() => setView(null)); }, [open, job.id, job.status, job.current_phase]);
-  const phases = job.plan?.phases || [];
-  const doneN = phases.filter((p) => p.state === 'done').length;
-  const pct = phases.length ? Math.round((doneN / phases.length) * 100) : (job.status === 'done' ? 100 : 0);
-  const accept = job.plan?.acceptance || [];
+// ------------------------------------------------------------------ thumbnails (shared with Home)
+const thumbCache = new Map();
+export function Thumb({ item, className = 'h-24' }) {
+  const k = KIND(item.file);
+  const [html, setHtml] = useState(() => thumbCache.get(item.job + item.file) || '');
+  useEffect(() => {
+    if (!(k === 'html' || k === 'slides') || html) return;
+    let alive = true;
+    api.artifact(item.job, item.file).then((v) => {
+      const t = String(v.text || '').slice(0, 200000);
+      thumbCache.set(item.job + item.file, t);
+      if (alive) setHtml(t);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [item.job, item.file]);
+  if ((k === 'html' || k === 'slides') && html) {
+    return (
+      <div className={`${className} relative overflow-hidden rounded-lg border border-indigo-100 bg-white pointer-events-none`}>
+        <iframe title="" tabIndex={-1} aria-hidden="true" sandbox="" srcDoc={html}
+          style={{ width: '400%', height: '400%', transform: 'scale(0.25)', transformOrigin: '0 0' }} className="border-0 absolute inset-0" />
+      </div>
+    );
+  }
+  const Icon = k === 'chart' ? Chart : k === 'sheet' ? FileI : FileI;
+  const tint = k === 'chart' ? 'from-sky-100 to-indigo-100 text-sky-600' : k === 'sheet' ? 'from-emerald-50 to-teal-100 text-emerald-600' : k === 'doc' ? 'from-amber-50 to-orange-100 text-amber-600' : 'from-indigo-50 to-violet-100 text-[#635BFF]';
+  return <div className={`${className} rounded-lg border border-indigo-100 bg-gradient-to-br ${tint} flex items-center justify-center`}><Icon className="w-6 h-6" /></div>;
+}
+const TYPE_LABEL = { doc: 'Doc', sheet: 'Sheet', chart: 'Chart', slides: 'Slides', html: 'Artifact', json: 'Data', image: 'Image', file: 'File' };
+export { KIND, TYPE_LABEL };
+
+// ------------------------------------------------------------------ overview (Claude-desktop style)
+const clipT = (t, n) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+
+function timeline(thread, jobs) {
+  const items = [];
+  if (!thread) return items;
+  const msgs = thread.messages || [];
+  const turn = thread.context?.turn;
+  msgs.forEach((m, i) => {
+    if (m.sender !== 'user') return;
+    const reply = msgs[i + 1];
+    const busy = reply?.sender === 'ai' && reply.streaming;
+    items.push({ text: clipT(m.text, 90), state: busy ? 'now' : 'done', at: m.sentAt });
+    if (busy && (turn?.effort === 'High' || turn?.effort === 'Max')) items.push({ text: 'Double-check the answer', state: 'next' });
+  });
+  for (const j of jobs.filter((x) => (thread.jobIds || []).includes(x.id))) {
+    const phases = j.plan?.phases || [];
+    const live = !['done', 'failed', 'cancelled'].includes(j.status);
+    if (!phases.length) { items.push({ text: clipT(j.title || j.request, 90), state: live ? 'now' : 'done' }); continue; }
+    phases.forEach((ph, i) => items.push({
+      text: ph.name,
+      state: ph.state === 'done' ? 'done' : ph.state === 'failed' ? 'failed' : live && i === j.current_phase ? 'now' : live ? 'next' : 'done',
+    }));
+  }
+  return items;
+}
+
+function Timeline({ items }) {
+  const [all, setAll] = useState(false);
+  const nowIdx = items.findIndex((x) => x.state === 'now');
+  const anchor = nowIdx >= 0 ? nowIdx : items.length - 1;
+  const from = all ? 0 : Math.max(0, anchor - 4);
+  const shown = items.slice(from);
+  const ref = useRef(null);
+  useEffect(() => { ref.current?.querySelector('[data-now]')?.scrollIntoView({ block: 'nearest' }); }, [anchor]);
+  if (!items.length) return <p className="text-[12px] text-slate-400 py-1">Steps appear here as work happens.</p>;
   return (
-    <div className="bg-white rounded-xl border border-indigo-100/80">
-      <button onClick={onToggle} className="w-full text-left p-2.5" aria-expanded={open}>
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-[11px] font-bold text-slate-800 break-words">{job.title || job.request}</p>
-          <span className={`text-[9px] font-bold uppercase shrink-0 ${job.status === 'failed' ? 'text-rose-600' : job.status === 'done' ? 'text-emerald-600' : 'text-[#635BFF]'}`}>{STATUS[job.status] || job.status}</span>
-        </div>
-        <div className="mt-1.5 h-1 rounded-full bg-indigo-50 overflow-hidden"><div className="h-full bg-[#635BFF] transition-all" style={{ width: pct + '%' }} /></div>
-        <p className="mt-1 text-[9px] text-slate-400">{phases.length ? `${doneN} of ${phases.length} steps` : 'No plan yet'} · {fmtTime(job.created_at)}</p>
-      </button>
-      {open && (
-        <div className="px-2.5 pb-2.5 space-y-2 text-[11px] border-t border-indigo-50 pt-2">
-          {job.request && <div><p className="font-semibold text-slate-700 flex items-center gap-1"><Flag className="w-3 h-3 text-[#635BFF]" /> Goal</p><p className="text-slate-600 whitespace-pre-wrap break-words select-text">{job.request}</p></div>}
-          {accept.length > 0 && <div><p className="font-semibold text-slate-700">Done when</p><ul className="list-disc pl-4 text-slate-600">{accept.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
-          {phases.length > 0 && <div><p className="font-semibold text-slate-700">Plan</p>{phases.map((p, i) => <p key={i} className="text-slate-600"><span className="inline-block w-4 text-[#635BFF]">{PHASE_STATE[p.state] || (i === job.current_phase ? '●' : '○')}</span>{p.name}</p>)}</div>}
-          {view?.steps?.length > 0 && <div><p className="font-semibold text-slate-700">Activity</p><div className="max-h-40 overflow-y-auto space-y-0.5">{view.steps.slice(-15).map((s) => <p key={s.n} className="text-slate-500 break-words"><span className="text-slate-400">{fmtTime(s.at)}</span> {s.summary || s.kind}</p>)}</div></div>}
-          {job.result && <div><p className="font-semibold text-slate-700">Result</p><div className="md text-slate-600 select-text" dangerouslySetInnerHTML={{ __html: md(String(job.result).slice(0, 4000)) }} /></div>}
-        </div>
+    <div ref={ref} className="relative max-h-72 overflow-y-auto pr-1">
+      <div className="absolute left-[5px] top-1 bottom-1 w-px bg-slate-200" aria-hidden="true" />
+      {from > 0 && (
+        <button onClick={() => setAll(true)} className="relative pl-5 pb-2 text-[11px] text-slate-400 hover:text-[#635BFF]">{from} earlier step{from > 1 ? 's' : ''}</button>
       )}
+      {shown.map((it, i) => (
+        <div key={from + i} data-now={it.state === 'now' ? '' : undefined} className="relative pl-5 py-1.5">
+          {it.state === 'now' && <span className="absolute left-0 top-[11px] w-[11px] h-[11px] rounded-full bg-slate-800 ring-4 ring-[#F8F9FC]" />}
+          {it.state === 'failed' && <span className="absolute left-0.5 top-[12px] w-2 h-2 rounded-full bg-rose-500" />}
+          <p className={`text-[12.5px] leading-snug break-words ${it.state === 'now' ? 'text-slate-900 font-medium' : it.state === 'failed' ? 'text-rose-600' : it.state === 'next' ? 'text-slate-400' : 'text-slate-500'}`}>{it.text}</p>
+        </div>
+      ))}
     </div>
   );
 }
 
-const Tick = ({ state }) => state === 'done'
-  ? <span className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[9px] shrink-0">✓</span>
-  : state === 'running'
-    ? <span className="w-4 h-4 rounded-full border-2 border-[#635BFF] border-t-transparent animate-spin shrink-0" />
-    : state === 'failed'
-      ? <span className="w-4 h-4 rounded-full bg-rose-500 text-white flex items-center justify-center text-[9px] shrink-0">✕</span>
-      : <span className="w-4 h-4 rounded-full border-2 border-slate-300 shrink-0" />;
-
-function Checklist({ job }) {
-  const phases = job.plan?.phases || [];
-  const st = (p, i) => p.state === 'done' || p.state === 'failed' ? p.state
-    : (i === job.current_phase && !['done', 'failed', 'cancelled'].includes(job.status)) ? 'running' : 'todo';
+function Outputs({ artifacts, thread, onOpen }) {
+  const mine = new Set(thread?.jobIds || []);
+  const list = [...artifacts].sort((a, b) => (mine.has(b.job) ? 1 : 0) - (mine.has(a.job) ? 1 : 0) || (b.at || 0) - (a.at || 0));
+  if (!list.length) return <p className="text-[12px] text-slate-400 py-1">Files and artifacts made here show up in this list.</p>;
+  const visual = list.filter((a) => ['html', 'slides', 'chart'].includes(KIND(a.file))).slice(0, 4);
+  const rest = list.filter((a) => !visual.includes(a)).slice(0, 12);
   return (
     <div className="space-y-2">
-      {job.request && <p className="text-[11px] text-slate-600 break-words select-text">{job.request}</p>}
-      {!phases.length && <p className="text-[11px] text-slate-400">{STATUS[job.status] || job.status}…</p>}
-      {phases.map((p, i) => (
-        <div key={i} className="flex items-start gap-2">
-          <Tick state={st(p, i)} />
-          <div className="min-w-0">
-            <p className={`text-[11px] ${st(p, i) === 'done' ? 'text-slate-500' : 'text-slate-800 font-medium'}`}>{p.name}</p>
-            {(p.steps || []).length > 0 && st(p, i) === 'running' && p.steps.map((x, k) => <p key={k} className="text-[10px] text-slate-400">· {x.title}</p>)}
-          </div>
+      {visual.length > 0 && (
+        <div className="grid grid-cols-2 gap-2">
+          {visual.map((a) => (
+            <button key={a.job + a.file} onClick={() => onOpen(a)} className="text-left group" title={a.file}>
+              <Thumb item={a} />
+              <p className="mt-1 text-[12px] text-slate-800 truncate group-hover:text-[#635BFF]">{base(a.file)}</p>
+              <p className="text-[10px] text-slate-400">{TYPE_LABEL[KIND(a.file)]}</p>
+            </button>
+          ))}
         </div>
+      )}
+      {rest.map((a) => (
+        <button key={a.job + a.file} onClick={() => onOpen(a)} className="w-full flex items-center gap-2.5 py-1 text-left group" title={a.file}>
+          <FileI className="w-4 h-4 text-slate-400 shrink-0" />
+          <span className="flex-1 min-w-0 text-[12.5px] text-slate-700 truncate group-hover:text-[#635BFF]">{base(a.file)}</span>
+          <span className="text-[11px] text-slate-400 shrink-0">{TYPE_LABEL[KIND(a.file)]}</span>
+        </button>
       ))}
     </div>
   );
 }
 
-function ProgressSection({ thread, jobs, turn }) {
-  const [open, setOpen] = useState(null);
-  const mine = jobs.filter((j) => (thread?.jobIds || []).includes(j.id));
-  const others = jobs.filter((j) => !(thread?.jobIds || []).includes(j.id)).slice(0, 5);
-  const busy = (thread?.messages || []).some((m) => m.streaming);
-  const high = turn?.effort === 'High' || turn?.effort === 'Max';
-  const answerSteps = thread && (busy || turn) ? [
-    { name: 'Recall memory and context', state: 'done' },
-    { name: 'Write the answer', state: busy && !(turn?.verified != null) ? 'running' : 'done' },
-    ...(high ? [{ name: turn?.changed ? 'Check the answer · corrected it' : 'Check the answer', state: turn?.verified != null ? 'done' : busy ? 'todo' : 'done' }] : []),
-  ] : [];
-  return (
-    <div className="space-y-3">
-      {mine.map((j) => <Checklist key={j.id} job={j} />)}
-      {!mine.length && answerSteps.length > 0 && (
-        <div className="space-y-2">{answerSteps.map((s, i) => <div key={i} className="flex items-center gap-2"><Tick state={s.state} /><p className="text-[11px] text-slate-700">{s.name}</p></div>)}</div>
-      )}
-      {!mine.length && !answerSteps.length && <p className="text-[11px] text-slate-400">Steps show up here while work is happening.</p>}
-      {others.length > 0 && (
-        <div className="pt-1 border-t border-indigo-50">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 py-1">Other tasks</p>
-          <div className="space-y-1.5">{others.map((j) => <JobCard key={j.id} job={j} open={open === j.id} onToggle={() => setOpen(open === j.id ? null : j.id)} />)}</div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function OutputsSection({ artifacts, thread, onOpen }) {
-  const mineIds = new Set(thread?.jobIds || []);
-  const list = [...artifacts].sort((a, b) => (mineIds.has(b.job) ? 1 : 0) - (mineIds.has(a.job) ? 1 : 0));
-  const groups = {};
-  for (const a of list) (groups[GROUP[KIND(a.file)]] ||= []).push(a);
-  const order = ['Docs', 'Sheets', 'Artifacts', 'Other files'];
-  if (!list.length) return <p className="text-[11px] text-slate-400">Files, docs, sheets and artifacts created here show up in this list.</p>;
-  return (
-    <div className="space-y-3">
-      {order.filter((g) => groups[g]).map((g) => (
-        <div key={g}>
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1 mb-1">{g} · {groups[g].length}</p>
-          <div className="space-y-1">
-            {groups[g].map((a) => (
-              <button key={a.job + a.file} onClick={() => onOpen(a)} className="w-full text-left bg-white rounded-xl p-2 border border-indigo-100/80 hover:border-indigo-300">
-                <p className="text-[11px] font-bold text-slate-800 truncate">{base(a.file)}{mineIds.has(a.job) && <span className="ml-1 text-[9px] font-semibold text-[#635BFF]">this chat</span>}</p>
-                <p className="text-[9px] text-slate-400 truncate">{a.title}</p>
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-const Section = ({ title, count, children, empty }) => {
-  const [open, setOpen] = useState(true);
+function UsedRow({ icon: Icon, label, summary, items }) {
+  const [open, setOpen] = useState(false);
+  const can = items && items.length > 0;
   return (
     <div>
-      <button onClick={() => setOpen(!open)} className="w-full flex items-center justify-between py-1 text-[11px] font-semibold text-slate-600" aria-expanded={open}>
-        <span>{title}{count != null && <span className="ml-1 font-semibold text-slate-400">{count}</span>}</span>
-        {open ? <Up className="w-3 h-3 text-slate-400" /> : <Down className="w-3 h-3 text-slate-400" />}
+      <button onClick={() => can && setOpen(!open)} aria-expanded={can ? open : undefined}
+        className={`w-full flex items-center gap-2.5 py-1.5 text-left ${can ? 'hover:text-[#635BFF]' : 'cursor-default'}`}>
+        <Icon className="w-4 h-4 text-slate-500 shrink-0" />
+        <span className="text-[12.5px] text-slate-700 shrink-0">{label}</span>
+        <span className="flex-1 min-w-0 text-right text-[11.5px] text-slate-500 truncate">{summary}</span>
       </button>
-      {open && <div className="pl-1 pb-1.5 space-y-1 text-[11px]">{count === 0 ? <p className="text-slate-400">{empty}</p> : children}</div>}
-    </div>
-  );
-};
-
-function ContextSection({ thread, tools, memStats }) {
-  const c = thread?.context || {};
-  const used = c.memoryUsed || [], learned = c.learned || [], updated = c.updated || [];
-  const links = c.links || [], uploads = c.uploads || [], folders = c.folders || [];
-  const sites = c.sites || [], connectors = c.connectors || [], skills = c.skills || [];
-  const installed = tools.filter((t) => String(t.name || '').startsWith('mcp:') || t.source === 'plugin');
-  if (!thread) return <p className="text-[11px] text-slate-400">Open a chat to see the files, links, tools and memory it uses.</p>;
-  return (
-    <div className="space-y-2">
-      <Section title="Uploads & folders" count={uploads.length + folders.length} empty="No files or folders added to this chat.">
-        {folders.map((f) => <p key={f} className="text-slate-600 break-all">📁 {f}</p>)}
-        {uploads.map((f) => <p key={f} className="text-slate-600 break-all">📄 {f}</p>)}
-      </Section>
-      <Section title="Links" count={links.length} empty="No links shared in this chat.">
-        {links.map((l) => <p key={l} className="text-slate-600 break-all" title={l}>🔗 {host(l)}<span className="text-slate-400"> · {l.length > 60 ? l.slice(0, 59) + '…' : l}</span></p>)}
-      </Section>
-      <Section title="Web pages read" count={sites.length} empty="No web pages read yet.">
-        {sites.map((s) => <p key={s} className="text-slate-600 break-all">🌐 {host(s)}</p>)}
-      </Section>
-      <Section title="Connectors & plugins" count={connectors.length} empty={installed.length ? `None used yet · ${installed.length} available` : 'None used yet.'}>
-        {connectors.map((s) => <p key={s} className="text-slate-600">🔌 {s}</p>)}
-      </Section>
-      <Section title="Skills & tools used" count={skills.length} empty="No skills or tools used yet.">
-        {skills.map((s) => <p key={s} className="text-slate-600">🧩 {s}</p>)}
-      </Section>
-      <Section title="Memory" count={used.length + learned.length + updated.length} empty={memStats ? `Nothing recalled yet · ${memStats.facts ?? 0} facts, ${memStats.preferences ?? 0} preferences stored` : 'Nothing recalled yet.'}>
-        {c.profileUsed && <p className="text-slate-500">Your profile was used.</p>}
-        {used.length > 0 && <p className="font-semibold text-slate-700 pt-0.5">Used</p>}
-        {used.map((m) => <p key={'u' + m.id} className="text-slate-600 break-words">· {m.text}</p>)}
-        {learned.length > 0 && <p className="font-semibold text-emerald-700 pt-0.5">Learned</p>}
-        {learned.map((m, i) => <p key={'l' + i} className="text-slate-600 break-words">+ {m.text}</p>)}
-        {updated.length > 0 && <p className="font-semibold text-amber-700 pt-0.5">Updated</p>}
-        {updated.map((m, i) => <p key={'d' + i} className="text-slate-600 break-words">↻ {m.text}{m.was ? <span className="text-slate-400"> (was: {m.was})</span> : null}</p>)}
-      </Section>
+      {open && <div className="pl-6 pb-1.5 space-y-0.5">{items.map((t, i) => <p key={i} className="text-[11.5px] text-slate-500 break-words select-text">{t}</p>)}</div>}
     </div>
   );
 }
 
-// ------------------------------------------------------------------ panel (Claude-desktop style)
-// Overview = stacked collapsible sections (Progress · Outputs · Context).
-// Opening an output or the browser takes over the whole panel, with a back arrow to the overview.
-function Block({ id, title, badge, children }) {
-  const [open, setOpen] = useState(() => lsGet('arh.panel.sec.' + id, true));
-  useEffect(() => lsSet('arh.panel.sec.' + id, open), [open, id]);
+function Used({ thread, tools, memStats }) {
+  const [open, setOpen] = useState(() => lsGet('arh.panel.used', true));
+  useEffect(() => lsSet('arh.panel.used', open), [open]);
+  const c = thread?.context || {};
+  const more = (arr, n, f = (x) => x) => arr.length ? arr.slice(0, n).map(f).join(', ') + (arr.length > n ? ` +${arr.length - n}` : '') : '';
+  const used = c.memoryUsed || [], learned = c.learned || [], updated = c.updated || [];
+  const memBits = [used.length && 'Read', learned.length && `Learned ${learned.length}`, updated.length && `Updated ${updated.length}`].filter(Boolean).join(' · ');
+  const sites = (c.sites || []).map(host);
+  const rows = [
+    { icon: Clip, label: 'Uploads', list: c.uploads || [], summary: more(c.uploads || [], 1, base) },
+    { icon: Folder, label: 'Folders', list: c.folders || [], summary: (c.folders || []).length ? `${c.folders.length} folder${c.folders.length > 1 ? 's' : ''}` : '' },
+    { icon: LinkI, label: 'Links', list: c.links || [], summary: more((c.links || []).map(host), 2) },
+    { icon: Plug, label: 'Connectors', list: c.connectors || [], summary: (c.connectors || []).length ? `${c.connectors.length} connector${c.connectors.length > 1 ? 's' : ''}` : '' },
+    { icon: Globe, label: 'Web search', list: sites, summary: more(sites, 2) },
+    { icon: Brain, label: 'Memory', list: [...used.map((m) => '· ' + m.text), ...learned.map((m) => '+ ' + m.text), ...updated.map((m) => '↻ ' + m.text)], summary: memBits },
+    { icon: Book, label: 'Skills', list: c.skills || [], summary: more(c.skills || [], 2) },
+  ].filter((r) => r.list.length);
   return (
-    <section className="border-b border-indigo-100/80">
-      <button onClick={() => setOpen(!open)} aria-expanded={open} className="w-full flex items-center justify-between px-3.5 py-2.5 text-[12px] font-bold text-slate-800 hover:bg-indigo-50/40">
-        <span className="flex items-center gap-1.5">{title}{badge ? <span className="text-[10px] font-semibold text-slate-400">{badge}</span> : null}</span>
-        {open ? <Up className="w-3.5 h-3.5 text-slate-400" /> : <Down className="w-3.5 h-3.5 text-slate-400" />}
+    <section className="px-4 pt-2 pb-4">
+      <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1 text-[13px] font-semibold text-slate-800 py-1.5">
+        Used in this session {open ? <Up className="w-3.5 h-3.5 text-slate-400" /> : <Down className="w-3.5 h-3.5 text-slate-400" />}
       </button>
-      {open && <div className="px-3.5 pb-3">{children}</div>}
+      {open && (rows.length
+        ? <div>{rows.map((r) => <UsedRow key={r.label} icon={r.icon} label={r.label} summary={r.summary} items={r.list} />)}</div>
+        : <p className="text-[12px] text-slate-400 py-1">{thread ? `Nothing used yet.${memStats ? ` Memory holds ${memStats.facts ?? 0} facts.` : ''}` : 'Open a chat to see what it uses.'}</p>)}
     </section>
   );
 }
 
-export default function RightPanel({ width, onClose, thread, jobs, artifacts, tools, memStats, overlayOpen, openRequest }) {
-  const [mode, setMode] = useState(() => lsGet('arh.panel.mode', 'overview') === 'browser' ? 'browser' : 'overview');
-  const [viewing, setViewing] = useState(null);
-  useEffect(() => lsSet('arh.panel.mode', mode === 'viewer' ? 'overview' : mode), [mode]);
-  // App can ask the panel to open an output or the browser (e.g. from a chat link)
-  useEffect(() => {
-    if (!openRequest) return;
-    if (openRequest.kind === 'output') { setViewing(openRequest.item); setMode('viewer'); }
-    if (openRequest.kind === 'browser') setMode('browser');
-  }, [openRequest]);
-
+export default function RightPanel({ width, mode, setMode, onClose, thread, jobs, artifacts, tools, memStats, overlayOpen, viewing, setViewing }) {
   const openOutput = (a) => { setViewing(a); setMode('viewer'); };
-  const turn = thread?.context?.turn;
-  const c = thread?.context || {};
-  const ctxCount = (c.uploads || []).length + (c.folders || []).length + (c.links || []).length + (c.sites || []).length
-    + (c.connectors || []).length + (c.skills || []).length + (c.memoryUsed || []).length + (c.learned || []).length + (c.updated || []).length;
-  const mineIds = new Set(thread?.jobIds || []);
-  const running = jobs.filter((j) => mineIds.has(j.id) && !['done', 'failed', 'cancelled'].includes(j.status)).length;
-  const iconBtn = 'p-1 rounded-md text-slate-400 hover:text-[#635BFF] hover:bg-indigo-50';
-
+  const title = mode === 'browser' ? 'Browser' : mode === 'viewer' ? base(viewing?.file || '') : 'Progress';
   return (
     <aside style={{ width }} className="hidden md:flex flex-col bg-[#F8F9FC] shrink-0 min-h-0" aria-label="Side panel">
-      <div className="flex items-center justify-between gap-2 px-2.5 h-10 border-b border-indigo-100/80 bg-white/70 shrink-0">
-        {mode === 'overview' ? (
-          <p className="px-1 text-[12px] font-bold text-slate-800 truncate">{thread?.title || 'Workspace'}</p>
-        ) : (
-          <button onClick={() => setMode('overview')} className="flex items-center gap-1 text-[12px] font-semibold text-slate-600 hover:text-[#635BFF] min-w-0" aria-label="Back to overview">
-            <Left className="w-4 h-4 shrink-0" /><span className="truncate">{mode === 'browser' ? 'Browser' : base(viewing?.file || '')}</span>
-          </button>
-        )}
-        <div className="flex items-center gap-0.5 shrink-0">
-          {mode !== 'browser' && <button onClick={() => setMode('browser')} className={iconBtn} aria-label="Open browser" title="Open browser"><Globe className="w-4 h-4" /></button>}
-          <button onClick={onClose} className={iconBtn} aria-label="Close side panel" title="Close side panel (Ctrl+.)"><X className="w-4 h-4" /></button>
-        </div>
+      <div className="flex items-center justify-between gap-2 pl-4 pr-2 h-11 shrink-0">
+        <p className="text-[13px] font-semibold text-slate-800 truncate">{title}</p>
+        <button onClick={mode === 'viewer' ? () => setMode('overview') : onClose} className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-200/60"
+          aria-label={mode === 'viewer' ? 'Close file' : 'Close side panel'} title={mode === 'viewer' ? 'Close file' : 'Close side panel (Ctrl+.)'}><X className="w-4 h-4" /></button>
       </div>
-
       <div className="flex-1 min-h-0 relative">
-        <div className={mode === 'browser' ? 'absolute inset-0' : 'hidden'}><Browser hidden={mode !== 'browser' || overlayOpen} /></div>
-        {mode === 'viewer' && <div className="absolute inset-0"><Viewer item={viewing} onClose={() => setMode('overview')} /></div>}
+        <div className={mode === 'browser' ? 'absolute inset-0 border-t border-indigo-100/80' : 'hidden'}><Browser hidden={mode !== 'browser' || overlayOpen} /></div>
+        {mode === 'viewer' && <div className="absolute inset-0 border-t border-indigo-100/80"><Viewer item={viewing} onClose={() => setMode('overview')} /></div>}
         {mode === 'overview' && (
           <div className="absolute inset-0 overflow-y-auto">
-            <Block id="progress" title="Progress" badge={running ? `${running} running` : ''}>
-              <ProgressSection thread={thread} jobs={jobs} turn={turn} />
-            </Block>
-            <Block id="outputs" title="Outputs" badge={artifacts.length || ''}>
-              <OutputsSection artifacts={artifacts} thread={thread} onOpen={openOutput} />
-            </Block>
-            <Block id="context" title="Context" badge={ctxCount || ''}>
-              <ContextSection thread={thread} tools={tools} memStats={memStats} />
-            </Block>
+            <section className="px-4 pb-3"><Timeline items={timeline(thread, jobs)} /></section>
+            <section className="px-4 py-3 border-t border-slate-200/70">
+              <p className="text-[13px] font-semibold text-slate-800 mb-2">Outputs</p>
+              <Outputs artifacts={artifacts} thread={thread} onOpen={openOutput} />
+            </section>
+            <div className="border-t border-slate-200/70"><Used thread={thread} tools={tools} memStats={memStats} /></div>
           </div>
         )}
       </div>

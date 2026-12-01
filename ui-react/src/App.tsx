@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { api, on } from './api';
 import { md } from './md';
-import RightPanel from './RightPanel';
+import RightPanel, { Thumb, KIND, TYPE_LABEL } from './RightPanel';
+import Providers, { ModelMenu, useModelChoice, providerLabel } from './Providers';
 
 // Lightweight inline SVG icon wrapper to avoid external React forwardRef version conflicts
 const createIcon = (paths) => ({ className = "w-4 h-4", ...props }) => (
@@ -49,6 +50,8 @@ const Heart = createIcon(<><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 
 const BarChart3 = createIcon(<><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></>);
 const Wallet = createIcon(<><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></>);
 const Plane = createIcon(<><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></>);
+const ArrowUp = createIcon(<><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></>);
+const ListChecks = createIcon(<><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></>);
 const Send = createIcon(<><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></>);
 const Folder = createIcon(<><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></>);
 const File = createIcon(<><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></>);
@@ -403,7 +406,8 @@ export default function App() {
 
   // AI Assistant Chat states + Recent Chats under Personal Space
   const [chatInput, setChatInput] = useState('');
-  const [selectedModel, setSelectedModel] = useState('Opus 5.5');
+  const [modelChoice, setModelChoice] = useModelChoice();
+  const selectedModel = modelChoice ? modelChoice.model : 'Automatic';
   const [selectedEffort, setSelectedEffort] = useState('Medium');
   const [approvalMode, setApprovalMode] = useState('Auto');
   const [openControlMenu, setOpenControlMenu] = useState(null);
@@ -481,7 +485,15 @@ export default function App() {
   ]);
 
   // Right Sidebar (Built-in Browser & Context) states
-  const [rightPanelTab, setRightPanelTab] = useState('Work');
+  const [panelMode, setPanelMode] = useState(() => { try { return localStorage.getItem('arh.panel.mode2') === 'browser' ? 'browser' : 'overview'; } catch { return 'overview'; } });
+  const [panelViewing, setPanelViewing] = useState(null);
+  React.useEffect(() => { try { localStorage.setItem('arh.panel.mode2', panelMode === 'viewer' ? 'overview' : panelMode); } catch {} }, [panelMode]);
+  // Right rail: each icon opens the panel in its mode; clicking the active icon closes the panel.
+  const togglePanel = (mode) => {
+    if (isRightSidebarOpen && (panelMode === mode || (mode === 'overview' && panelMode === 'viewer'))) { setIsRightSidebarOpen(false); return; }
+    setPanelMode(mode); setIsRightSidebarOpen(true);
+  };
+  const openOutput = (item) => { setPanelViewing(item); setPanelMode('viewer'); setIsRightSidebarOpen(true); };
   const [accordionOpen, setAccordionOpen] = useState({
     context: false,
     local: false,
@@ -496,6 +508,13 @@ export default function App() {
   React.useEffect(() => { try { localStorage.setItem('arh.panel.width', String(rightPanelWidth)); } catch {} }, [rightPanelWidth]);
   React.useEffect(() => { try { localStorage.setItem('arh.panel.open', isRightSidebarOpen ? '1' : '0'); } catch {} }, [isRightSidebarOpen]);
   const resizingRef = React.useRef(false);
+  // The chat must stay usable: the panel never takes more than what leaves ~440px for the centre.
+  const [winW, setWinW] = useState(() => window.innerWidth);
+  React.useEffect(() => { const f = () => setWinW(window.innerWidth); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []);
+  const panelMax = Math.max(300, winW - (isSidebarCollapsed ? 56 : 224) - 44 - 8 - 440);
+  const panelW = Math.min(rightPanelWidth, panelMax);
+  const panelMaxRef = React.useRef(panelMax);
+  panelMaxRef.current = panelMax;
   // Real backend data for the right panel / session context
   const [realJobs, setRealJobs] = useState([]);
   const [realArtifacts, setRealArtifacts] = useState([]);
@@ -606,7 +625,7 @@ export default function App() {
         const arts = [];
         for (const j of js.slice(0, 12)) {
           const v = await api.jobView(j.id).catch(() => null);
-          if (v && v.files) for (const f of v.files) arts.push({ job: j.id, title: j.title || j.request, file: f });
+          if (v && v.files) for (const f of v.files) arts.push({ job: j.id, title: j.title || j.request, file: f, at: j.created_at });
         }
         setRealArtifacts(arts);
       }).catch(() => {});
@@ -622,7 +641,7 @@ export default function App() {
   React.useEffect(() => {
     const onMove = (e) => {
       if (!resizingRef.current) return;
-      setRightPanelWidth(Math.min(Math.round(window.innerWidth * 0.7), Math.max(300, window.innerWidth - e.clientX)));
+      setRightPanelWidth(Math.min(panelMaxRef.current, Math.max(300, window.innerWidth - 44 - e.clientX)));
     };
     const onUp = () => { resizingRef.current = false; document.body.style.cursor = ''; document.body.style.userSelect = ''; };
     window.addEventListener('mousemove', onMove);
@@ -663,7 +682,7 @@ export default function App() {
       ? prev.map((th) => th.id === id ? { ...th, updated: nowTime, messages: [...th.messages, userMsg, aiReply] } : th)
       : [{ id, title: query.length > 48 ? query.slice(0, 47) + '…' : query, subtitle: 'Chat', updated: nowTime, messages: [userMsg, aiReply], context: {}, jobIds: [] }, ...prev]);
     setActiveChatThreadId(id);
-    api.chatStream(id, history, undefined, undefined, selectedEffort).catch((err) => {
+    api.chatStream(id, history, modelChoice?.provider, modelChoice?.model, selectedEffort).catch((err) => {
       setChatThreads((prev) => prev.map((th) => {
         if (th.id !== id) return th;
         const msgs = [...th.messages];
@@ -973,7 +992,6 @@ export default function App() {
 
   // Unified Model, Effort & Approval Pill Bar
   const renderModelEffortApprovalBar = (menuPrefix) => {
-    const models = ['Opus 5.5', 'Claude 3.5 Sonnet', 'Gemini 3 Flash', 'GPT-4o'];
     const efforts = ['Low', 'Medium', 'High', 'Max'];
     const approvals = ['Auto', 'Ask First', 'Manual'];
 
@@ -989,29 +1007,16 @@ export default function App() {
             className="flex items-center gap-1.5 bg-white/90 hover:bg-white border border-indigo-100/90 shadow-2xs px-3 py-1.5 rounded-full text-xs font-medium text-slate-700 transition cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#635BFF]" />
-            <span>{selectedModel}</span>
+            <span className="max-w-[180px] truncate" title={modelChoice ? `${providerLabel(modelChoice.provider)} · ${modelChoice.model}` : 'Default provider and model'}>{selectedModel}</span>
             <ChevronDown className="w-3 h-3 text-slate-400" />
           </button>
 
           {openControlMenu === `${menuPrefix}-model` && (
-            <div className="absolute bottom-full mb-1.5 left-0 w-44 bg-white rounded-xl shadow-lg border border-indigo-100 py-1 z-30">
-              {models.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => {
-                    setSelectedModel(m);
-                    setOpenControlMenu(null);
-                  }}
-                  className={`w-full flex items-center justify-between px-3 py-1.5 text-xs text-left hover:bg-indigo-50 transition ${
-                    selectedModel === m ? 'font-bold text-[#635BFF] bg-indigo-50/60' : 'text-slate-700'
-                  }`}
-                >
-                  <span>{m}</span>
-                  {selectedModel === m && <Check className="w-3 h-3 text-[#635BFF]" />}
-                </button>
-              ))}
-            </div>
+            <ModelMenu
+              choice={modelChoice}
+              onPick={(c) => { setModelChoice(c); setOpenControlMenu(null); }}
+              onClose={() => setOpenControlMenu(null)}
+            />
           )}
         </div>
 
@@ -1421,8 +1426,10 @@ export default function App() {
             {/* Brand Header */}
             <div className="flex items-center justify-between px-2 py-2 mb-3">
               <button
-                onClick={() => navigateTo('home')}
+                onClick={() => (isSidebarCollapsed ? setIsSidebarCollapsed(false) : navigateTo('home'))}
                 className="flex items-center gap-2.5 text-left group"
+                aria-label={isSidebarCollapsed ? 'Expand navigation' : 'Home'}
+                title={isSidebarCollapsed ? 'Expand navigation (Ctrl+B)' : 'Home'}
               >
                 <WokSpaceLogo className="w-7 h-6 transition-transform group-hover:scale-105" />
                 {!isSidebarCollapsed && (
@@ -1436,36 +1443,21 @@ export default function App() {
                   </div>
                 )}
               </button>
-              {!isSidebarCollapsed && (
-                <button
-                  onClick={() => setIsSidebarCollapsed(true)}
-                  className="p-1 text-slate-400 hover:text-[#635BFF] rounded-md"
-                  title="Collapse navigation (Ctrl+B)"
-                  aria-label="Collapse navigation"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-            {isSidebarCollapsed && (
               <button
-                onClick={() => setIsSidebarCollapsed(false)}
-                className="w-full flex items-center justify-center py-2 mb-2 rounded-xl text-slate-500 hover:text-[#635BFF] hover:bg-indigo-50/70"
-                title="Expand navigation (Ctrl+B)"
-                aria-label="Expand navigation"
+                onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                className={`p-1 text-slate-400 hover:text-[#635BFF] rounded-md ${isSidebarCollapsed ? 'hidden' : ''}`}
+                title="Collapse navigation (Ctrl+B)"
+                aria-label="Collapse navigation"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronLeft className="w-4 h-4" />
               </button>
-            )}
+            </div>
 
             {/* Primary Navigation */}
             <nav className="space-y-1">
               {navItems.map((item) => {
                 const Icon = item.icon;
-                const isActive =
-                  item.id !== 'search' &&
-                  (activeView === item.id ||
-                    (item.id === 'home' && activeView === 'ai-chat'));
+                const isActive = item.id !== 'search' && item.id !== 'home' && activeView === item.id;
                 return (
                   <button
                     key={item.id}
@@ -1677,15 +1669,7 @@ export default function App() {
 
           {/* Bottom Settings & User Profile */}
           <div className="pt-3 border-t border-indigo-100/70 space-y-1.5">
-            <button
-              onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)}
-              className="hidden md:flex w-full items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium text-slate-600 hover:bg-indigo-50/70 hover:text-[#635BFF] transition"
-              title={(isRightSidebarOpen ? 'Hide' : 'Show') + ' side panel (Ctrl+.)'}
-              aria-label={(isRightSidebarOpen ? 'Hide' : 'Show') + ' side panel'}
-            >
-              <Globe className="w-4 h-4 text-slate-500" />
-              {!isSidebarCollapsed && <span>{isRightSidebarOpen ? 'Hide side panel' : 'Show side panel'}</span>}
-            </button>
+
             <button
               onClick={() => navigateTo('settings')}
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium transition ${
@@ -1734,12 +1718,6 @@ export default function App() {
             <div className="flex-1 p-5 sm:p-6 overflow-y-auto" style={UNIFIED_CANVAS_BG}>
               <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                 <div className="flex items-center gap-2.5">
-                  <button
-                    onClick={handleBack}
-                    className="p-1.5 rounded-lg bg-white/80 hover:bg-white border border-indigo-100/80 text-slate-600 transition"
-                  >
-                    <ArrowRight className="w-4 h-4 rotate-180" />
-                  </button>
                   <div>
                     <h1 className="text-lg font-bold text-slate-900">Settings</h1>
                     <p className="text-xs text-slate-500">
@@ -1784,142 +1762,8 @@ export default function App() {
               </div>
 
               {/* TAB 1: LLM PROVIDERS */}
-              {settingsTab === 'providers' && (
-                <div className="space-y-4 max-w-4xl">
-                  <div className="bg-white/90 backdrop-blur-sm border border-indigo-100 rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-2xs">
-                    <div className="flex items-center gap-2.5">
-                      <ShieldCheck className="w-5 h-5 text-[#635BFF] shrink-0" />
-                      <p className="text-xs text-slate-700">
-                        Connect your preferred frontier models via <span className="font-semibold">1-click OAuth</span> or bring your own <span className="font-semibold">API Keys</span>. Credentials are encrypted locally.
-                      </p>
-                    </div>
-                  </div>
+              {settingsTab === 'providers' && <Providers />}
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {llmProviders.map((prov) => (
-                      <div
-                        key={prov.id}
-                        className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs flex flex-col justify-between gap-3"
-                      >
-                        <div>
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <h3 className="text-sm font-bold text-slate-900">{prov.name}</h3>
-                            <span
-                              className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
-                                prov.connected
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
-                                  : 'bg-slate-100 text-slate-500'
-                              }`}
-                            >
-                              {prov.connected ? 'Connected' : 'Disconnected'}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-500 mb-3">{prov.statusText}</p>
-
-                          <div className="flex items-center gap-1.5 mb-3">
-                            {['OAuth', 'API Key'].map((mode) => (
-                              <button
-                                key={mode}
-                                onClick={() =>
-                                  setLlmProviders((prev) =>
-                                    prev.map((p) => (p.id === prov.id ? { ...p, authType: mode } : p))
-                                  )
-                                }
-                                className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition cursor-pointer ${
-                                  prov.authType === mode
-                                    ? 'bg-indigo-50 text-[#635BFF] border border-indigo-200'
-                                    : 'bg-slate-50 text-slate-500 hover:bg-slate-100'
-                                }`}
-                              >
-                                {mode}
-                              </button>
-                            ))}
-                          </div>
-
-                          {prov.authType === 'API Key' && editingProviderId === prov.id && (
-                            <div className="flex gap-1.5 mb-2">
-                              <input
-                                type="password"
-                                value={tempApiKey}
-                                onChange={(e) => setTempApiKey(e.target.value)}
-                                placeholder="Paste API key (sk-...)"
-                                className="flex-1 text-xs border border-indigo-100 rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#635BFF]"
-                              />
-                              <button
-                                onClick={() => {
-                                  if (!tempApiKey.trim()) return;
-                                  setLlmProviders((prev) =>
-                                    prev.map((p) =>
-                                      p.id === prov.id
-                                        ? {
-                                            ...p,
-                                            connected: true,
-                                            apiKey: `${tempApiKey.slice(0, 6)}••••••••`,
-                                            statusText: 'API Key Saved & Verified'
-                                          }
-                                        : p
-                                    )
-                                  );
-                                  setEditingProviderId(null);
-                                  setTempApiKey('');
-                                }}
-                                className="bg-[#635BFF] text-white text-xs font-semibold px-3 py-1.5 rounded-xl"
-                              >
-                                Save
-                              </button>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-between pt-2 border-t border-indigo-50">
-                          <span className="text-[11px] font-mono text-slate-400">
-                            {prov.authType === 'API Key' && prov.apiKey ? prov.apiKey : prov.authType}
-                          </span>
-
-                          {prov.authType === 'OAuth' ? (
-                            <button
-                              onClick={() =>
-                                setLlmProviders((prev) =>
-                                  prev.map((p) =>
-                                    p.id === prov.id
-                                      ? {
-                                          ...p,
-                                          connected: !p.connected,
-                                          statusText: !p.connected
-                                            ? `Connected via OAuth (${userProfile.email})`
-                                            : 'OAuth session disconnected'
-                                        }
-                                      : p
-                                  )
-                                )
-                              }
-                              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                                prov.connected
-                                  ? 'bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-700'
-                                  : 'bg-gradient-to-r from-[#7C69EF] to-[#635BFF] text-white shadow-xs'
-                              }`}
-                            >
-                              {prov.connected ? 'Disconnect OAuth' : 'Connect with OAuth'}
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => {
-                                setEditingProviderId(editingProviderId === prov.id ? null : prov.id);
-                                setTempApiKey('');
-                              }}
-                              className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-[#7C69EF] to-[#635BFF] text-white shadow-xs transition cursor-pointer"
-                            >
-                              {prov.connected ? 'Update API Key' : 'Add API Key'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 2: USAGE & OBSERVABILITY */}
               {settingsTab === 'observability' && (() => {
                 const metricsByRange = {
                   Day: {
@@ -2184,13 +2028,7 @@ export default function App() {
               {/* Top Navigation & Global Search Bar */}
               <div className="flex items-center justify-between gap-3 z-10">
                 <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-                    className="p-1.5 rounded-lg hover:bg-white/80 text-slate-500 transition"
-                    title={isSidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
-                  >
-                    <LayoutGrid className="w-4 h-4" />
-                  </button>
+
                 </div>
 
                 <div className="flex-1 max-w-md">
@@ -2479,10 +2317,12 @@ export default function App() {
                       </button>
                       <button
                         onClick={() => handleHomeGenerate()}
-                        className="flex items-center gap-1.5 bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-md shadow-indigo-500/25 transition cursor-pointer"
+                        disabled={!promptInput.trim()}
+                        aria-label="Send"
+                        title="Send (Enter)"
+                        className="w-8 h-8 rounded-full bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 disabled:opacity-40 text-white flex items-center justify-center shadow-md shadow-indigo-500/20 transition cursor-pointer"
                       >
-                        <span>Generate</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        <ArrowUp className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -2528,37 +2368,26 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {[
-                    { title: 'Dubai Hiring Trends', time: '1h ago', accent: 'from-[#635BFF] to-sky-500', target: 'ai-chat' },
-                    { title: 'Marketing Plan', time: '2h ago', accent: 'from-amber-400 to-pink-500', target: 'projects' },
-                    { title: 'Project Roadmap', time: '3h ago', accent: 'from-emerald-400 to-teal-500', target: 'tasks' },
-                    { title: 'Data Dashboard', time: '1d ago', accent: 'from-[#7C69EF] to-[#635BFF]', target: 'sheets' },
-                  ].map((art) => (
-                    <div
-                      key={art.title}
-                      onClick={() => navigateTo(art.target)}
-                      className="bg-white/90 hover:bg-white rounded-xl p-2 border border-white shadow-xs hover:shadow-md transition cursor-pointer group"
-                    >
-                      <div className={`h-16 rounded-lg bg-gradient-to-br ${art.accent} p-2 flex flex-col justify-between mb-2 overflow-hidden relative`}>
-                        <div className="flex gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-white/70" />
-                          <span className="w-1.5 h-1.5 rounded-full bg-white/70" />
+                {realArtifacts.length === 0 ? (
+                  <p className="text-[11px] text-slate-400 px-1">Nothing yet. Ask for a chart, slides, a doc or a web page and it shows up here.</p>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {[...realArtifacts].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 4).map((art) => (
+                      <button
+                        key={art.job + art.file}
+                        onClick={() => openOutput(art)}
+                        className="text-left bg-white/90 hover:bg-white rounded-xl p-2 border border-white shadow-xs hover:shadow-md transition cursor-pointer group"
+                        title={art.title}
+                      >
+                        <Thumb item={art} className="h-16 mb-2" />
+                        <div className="flex items-center justify-between gap-1 px-0.5">
+                          <span className="text-[11px] font-semibold text-slate-800 truncate group-hover:text-[#635BFF]">{art.file.split('/').pop()}</span>
+                          <span className="text-[9px] text-slate-400 shrink-0">{TYPE_LABEL[KIND(art.file)]}</span>
                         </div>
-                        <div className="bg-white/95 rounded p-1.5 shadow-2xs">
-                          <div className="h-1.5 w-3/4 bg-slate-300 rounded mb-1" />
-                          <div className="h-1.5 w-1/2 bg-indigo-300 rounded" />
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between gap-1 px-0.5">
-                        <span className="text-[11px] font-semibold text-slate-800 truncate group-hover:text-[#635BFF]">
-                          {art.title}
-                        </span>
-                        <span className="text-[9px] text-slate-400 shrink-0">{art.time}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -2609,12 +2438,6 @@ export default function App() {
                   {/* Top Title + Pagination Controls */}
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div className="flex items-center gap-2.5">
-                      <button
-                        onClick={handleBack}
-                        className="p-1.5 rounded-lg bg-white/80 hover:bg-white border border-indigo-100/80 text-slate-600 transition"
-                      >
-                        <ArrowRight className="w-4 h-4 rotate-180" />
-                      </button>
                       <h1 className="text-xl font-bold text-slate-900 tracking-tight">
                         Artifacts
                       </h1>
@@ -2996,12 +2819,6 @@ export default function App() {
               <div className="max-w-4xl w-full mx-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
-                    <button
-                      onClick={handleBack}
-                      className="p-1.5 rounded-lg bg-white/80 hover:bg-white border border-indigo-100/80 text-slate-600 transition"
-                    >
-                      <ArrowRight className="w-4 h-4 rotate-180" />
-                    </button>
                     <div>
                       <h1 className="text-lg font-bold text-slate-900">Scheduled Automations</h1>
                       <p className="text-xs text-slate-500">
@@ -3145,12 +2962,6 @@ export default function App() {
                   {/* Top Title + Top Pagination Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div className="flex items-center gap-2.5">
-                      <button
-                        onClick={handleBack}
-                        className="p-1.5 rounded-lg bg-white/80 hover:bg-white border border-indigo-100/80 text-slate-600 transition"
-                      >
-                        <ArrowRight className="w-4 h-4 rotate-180" />
-                      </button>
                       <h1 className="text-xl font-bold text-slate-900 tracking-tight">
                         All plugins
                       </h1>
@@ -3421,12 +3232,6 @@ export default function App() {
             <div className="flex-1 p-5 sm:p-6 flex flex-col" style={UNIFIED_CANVAS_BG}>
               <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                 <div className="flex items-center gap-3">
-                  <button
-                    onClick={handleBack}
-                    className="p-1.5 rounded-lg bg-white/80 hover:bg-white border border-indigo-100/80 text-slate-600 transition"
-                  >
-                    <ArrowRight className="w-4 h-4 rotate-180" />
-                  </button>
                   <div
                     className={`w-10 h-10 rounded-xl bg-gradient-to-tr ${currentSpace.color} text-white font-bold text-base flex items-center justify-center shadow-sm`}
                   >
@@ -3601,12 +3406,6 @@ export default function App() {
             <div className="flex-1 p-5 sm:p-7" style={UNIFIED_CANVAS_BG}>
               <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                 <div className="flex items-center gap-2.5">
-                  <button
-                    onClick={handleBack}
-                    className="p-1.5 rounded-lg bg-white/80 hover:bg-white border border-indigo-100/80 text-slate-600 transition"
-                  >
-                    <ArrowRight className="w-4 h-4 rotate-180" />
-                  </button>
                   <h1 className="text-lg font-bold text-slate-900">Projects</h1>
                 </div>
 
@@ -3739,18 +3538,12 @@ export default function App() {
             <div className="flex-1 flex flex-col justify-between p-4 sm:p-6" style={UNIFIED_CANVAS_BG}>
               <div className="flex items-center justify-between pb-3 border-b border-indigo-100/80">
                 <div className="flex items-center gap-2.5">
-                  <button
-                    onClick={handleBack}
-                    className="p-1.5 rounded-lg bg-white/80 hover:bg-white border border-indigo-100/80 text-slate-600 transition"
-                  >
-                    <ArrowRight className="w-4 h-4 rotate-180" />
-                  </button>
                   <Sparkles className="w-4 h-4 text-[#635BFF]" />
                   <div>
                     <h1 className="text-base font-bold text-slate-900 leading-tight">
                       {activeChatThread?.title || 'New chat'}
                     </h1>
-                    <p className="text-[11px] text-slate-500">{chatMessages.filter((m) => m.sender === 'user').length} messages</p>
+                    <p className="text-[11px] text-slate-500">{(() => { const n = chatMessages.filter((m) => m.sender === 'user').length; return `${n} message${n === 1 ? '' : 's'}`; })()}</p>
                   </div>
                 </div>
                 <button
@@ -3894,9 +3687,11 @@ export default function App() {
                   />
                   <button
                     type="submit"
+                    aria-label="Send"
+                    disabled={!chatInput.trim()}
                     className="w-8 h-8 rounded-full bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 text-white flex items-center justify-center transition cursor-pointer shrink-0 shadow-xs"
                   >
-                    <Send className="w-3.5 h-3.5" />
+                    <ArrowUp className="w-4 h-4" />
                   </button>
                 </form>
 
@@ -3910,12 +3705,6 @@ export default function App() {
             <div className="flex-1 p-5 sm:p-6 flex flex-col" style={UNIFIED_CANVAS_BG}>
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2.5">
-                  <button
-                    onClick={handleBack}
-                    className="p-1.5 rounded-lg bg-white/80 hover:bg-white border border-indigo-100/80 text-slate-600 transition"
-                  >
-                    <ArrowRight className="w-4 h-4 rotate-180" />
-                  </button>
                   <h1 className="text-lg font-bold text-slate-900">Tasks</h1>
                 </div>
 
@@ -4048,12 +3837,6 @@ export default function App() {
             <div className="flex-1 flex flex-col p-5 sm:p-6" style={UNIFIED_CANVAS_BG}>
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2.5">
-                  <button
-                    onClick={handleBack}
-                    className="p-1.5 rounded-lg bg-white/80 hover:bg-white border border-indigo-100/80 text-slate-600 transition"
-                  >
-                    <ArrowRight className="w-4 h-4 rotate-180" />
-                  </button>
                   <h1 className="text-lg font-bold text-slate-900">Sheets</h1>
                 </div>
               </div>
@@ -4176,12 +3959,6 @@ export default function App() {
             <div className="flex-1 flex flex-col p-5 sm:p-6" style={UNIFIED_CANVAS_BG}>
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleBack}
-                    className="p-1.5 rounded-lg bg-white/80 hover:bg-white border border-indigo-100/80 text-slate-600 transition"
-                  >
-                    <ArrowRight className="w-4 h-4 rotate-180" />
-                  </button>
                   <h1 className="text-lg font-bold text-slate-900">Files</h1>
                 </div>
 
@@ -4318,7 +4095,7 @@ export default function App() {
             role="separator"
             aria-orientation="vertical"
             aria-label="Drag to resize side panel"
-            onMouseDown={(e) => { resizingRef.current = true; document.body.style.cursor = 'col-resize'; document.body.style.userSelect = 'none'; e.preventDefault(); }}
+            onMouseDown={(e) => { setRightPanelWidth(panelW); resizingRef.current = true; document.body.style.cursor = 'col-resize'; document.body.style.userSelect = 'none'; e.preventDefault(); }}
             onDoubleClick={() => setRightPanelWidth(380)}
             className="hidden md:flex w-2 cursor-col-resize items-center justify-center group bg-white/60 hover:bg-indigo-100/70 active:bg-indigo-200/80 transition-colors shrink-0 border-l border-indigo-100/80"
             title="Drag to resize panel · double-click to reset"
@@ -4326,7 +4103,11 @@ export default function App() {
             <span className="h-8 w-0.5 rounded-full bg-indigo-200 group-hover:bg-[#635BFF]" />
           </div>
           <RightPanel
-            width={rightPanelWidth}
+            width={panelW}
+            mode={panelMode}
+            setMode={setPanelMode}
+            viewing={panelViewing}
+            setViewing={setPanelViewing}
             onClose={() => setIsRightSidebarOpen(false)}
             thread={activeChatThread}
             jobs={realJobs}
@@ -4337,6 +4118,22 @@ export default function App() {
           />
           </>
         )}
+        {/* Right rail: separate icons for the browser and for task progress / outputs / context */}
+        <nav aria-label="Side panel" className="hidden md:flex flex-col items-center gap-1 w-11 py-2.5 bg-[#F8F9FC] border-l border-indigo-100/80 shrink-0">
+          {[
+            { mode: 'overview', label: 'Tasks, outputs & context', icon: ListChecks },
+            { mode: 'browser', label: 'Browser', icon: Globe },
+          ].map((b) => {
+            const active = isRightSidebarOpen && (panelMode === b.mode || (b.mode === 'overview' && panelMode === 'viewer'));
+            const BIcon = b.icon;
+            return (
+              <button key={b.mode} onClick={() => togglePanel(b.mode)} aria-pressed={active} aria-label={b.label} title={b.label}
+                className={`w-8 h-8 rounded-lg flex items-center justify-center transition ${active ? 'bg-white text-[#635BFF] shadow-2xs border border-indigo-100' : 'text-slate-500 hover:text-[#635BFF] hover:bg-indigo-50/70'}`}>
+                <BIcon className="w-4 h-4" />
+              </button>
+            );
+          })}
+        </nav>
       </div>
     </div>
   );

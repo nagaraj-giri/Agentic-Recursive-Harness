@@ -43,10 +43,25 @@ impl Provider for OpenAiCompat {
     fn kind(&self) -> &str { "openai-compat" }
     fn caps(&self) -> Caps { Caps { json_mode: self.json_mode, local: self.local, ..Default::default() } }
     async fn models(&self) -> Result<Vec<ModelInfo>> {
-        let mut rq = http().get(format!("{}/models", self.base_url.trim_end_matches('/'))).timeout(Duration::from_secs(15));
+        let mut rq = http().get(format!("{}/models", self.base_url.trim_end_matches('/'))).timeout(Duration::from_secs(20));
         if let Some(k) = &self.key { rq = rq.bearer_auth(k); }
-        let v = check(rq.send().await.map_err(net)?).await?;
-        Ok(v["data"].as_array().cloned().unwrap_or_default().iter().filter_map(|m| m["id"].as_str()).map(|id| ModelInfo { id: id.into(), name: id.into() }).collect())
+        let resp = rq.send().await.map_err(net)?;
+        // Z.ai has no /models endpoint: fall back to its published GLM chat models.
+        let zai = self.base_url.contains("z.ai") || self.base_url.contains("bigmodel.cn");
+        if zai && !resp.status().is_success() {
+            return Ok(["glm-5.2", "glm-5.1", "glm-4.6", "glm-4.5", "glm-4.5-air"].iter().map(|m| ModelInfo { id: m.to_string(), name: m.to_string() }).collect());
+        }
+        let v = check(resp).await?;
+        // OpenAI lists every model it serves; keep the ones that chat.
+        let openai = self.base_url.contains("api.openai.com");
+        const NOT_CHAT: &[&str] = &["embedding", "tts", "whisper", "dall-e", "moderation", "image", "audio", "transcribe", "realtime", "davinci", "babbage", "sora", "computer-use"];
+        let mut out: Vec<ModelInfo> = v["data"].as_array().cloned().unwrap_or_default().iter()
+            .filter_map(|m| m["id"].as_str().map(|id| (id.to_string(), m["name"].as_str().unwrap_or(id).to_string())))
+            .filter(|(id, _)| !openai || !NOT_CHAT.iter().any(|x| id.contains(x)))
+            .map(|(id, name)| ModelInfo { id, name })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
     }
     async fn complete(&self, r: &LlmRequest, _cx: &Ctx) -> Result<LlmResponse> {
         // one system message first, then the conversation (strict chat templates need this)
@@ -144,7 +159,7 @@ impl Provider for Anthropic {
     fn id(&self) -> &str { &self.id }
     fn kind(&self) -> &str { "anthropic" }
     async fn models(&self) -> Result<Vec<ModelInfo>> {
-        let v = check(http().get(format!("{}/v1/models", self.base_url)).header("x-api-key", &self.key).header("anthropic-version", "2023-06-01").timeout(Duration::from_secs(15)).send().await.map_err(net)?).await?;
+        let v = check(http().get(format!("{}/v1/models?limit=1000", self.base_url)).header("x-api-key", &self.key).header("anthropic-version", "2023-06-01").timeout(Duration::from_secs(15)).send().await.map_err(net)?).await?;
         Ok(v["data"].as_array().cloned().unwrap_or_default().iter().map(|m| ModelInfo { id: m["id"].as_str().unwrap_or("").into(), name: m["display_name"].as_str().unwrap_or("").into() }).collect())
     }
     async fn complete(&self, r: &LlmRequest, _cx: &Ctx) -> Result<LlmResponse> {
@@ -199,7 +214,9 @@ impl Provider for Gemini {
     fn caps(&self) -> Caps { Caps { json_mode: true, ..Default::default() } }
     async fn models(&self) -> Result<Vec<ModelInfo>> {
         let v = check(http().get(format!("{}/v1beta/models", self.base_url)).header("x-goog-api-key", &self.key).timeout(Duration::from_secs(15)).send().await.map_err(net)?).await?;
-        Ok(v["models"].as_array().cloned().unwrap_or_default().iter().map(|m| ModelInfo { id: m["name"].as_str().unwrap_or("").trim_start_matches("models/").into(), name: m["displayName"].as_str().unwrap_or("").into() }).collect())
+        Ok(v["models"].as_array().cloned().unwrap_or_default().iter()
+            .filter(|m| m["supportedGenerationMethods"].as_array().is_none_or(|a| a.iter().any(|x| x == "generateContent")))
+            .map(|m| ModelInfo { id: m["name"].as_str().unwrap_or("").trim_start_matches("models/").into(), name: m["displayName"].as_str().unwrap_or("").into() }).collect())
     }
     async fn complete(&self, r: &LlmRequest, _cx: &Ctx) -> Result<LlmResponse> {
         let system: String = r.messages.iter().filter(|m| m.role == Role::System).map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n\n");
@@ -261,6 +278,7 @@ impl Provider for Cli {
         Ok(match self.tool.as_str() {
             "claude-code" => ["sonnet", "opus", "haiku"].iter().map(|m| ModelInfo { id: m.to_string(), name: m.to_string() }).collect(),
             "qwen-code" => qwen_models(),
+            "gemini-cli" => ["default", "gemini-2.5-pro", "gemini-2.5-flash"].iter().map(|m| ModelInfo { id: m.to_string(), name: m.to_string() }).collect(),
             _ => vec![ModelInfo { id: "default".into(), name: "default".into() }],
         })
     }
@@ -296,6 +314,24 @@ impl Provider for Cli {
                 let model = events.iter().find(|e| e["type"] == "system").and_then(|e| e["model"].as_str()).unwrap_or("qwen-code").to_string();
                 Ok(LlmResponse { text: res["result"].as_str().unwrap_or("").into(), model, json: None,
                     usage: Usage { input_tokens: res["usage"]["input_tokens"].as_u64().unwrap_or(0), output_tokens: res["usage"]["output_tokens"].as_u64().unwrap_or(0), cost_usd: None } })
+            }
+            "gemini-cli" => {
+                // Gemini CLI on the user's Google sign-in: prompt on stdin, JSON out ({response, stats}).
+                a.extend(["--output-format".into(), "json".into()]);
+                if !r.model.is_empty() && r.model != "default" { a.extend(["-m".into(), r.model.clone()]); }
+                let scratch = std::env::temp_dir().join("osar-gemini"); let _ = std::fs::create_dir_all(&scratch);
+                let out = run_process(&self.bin, &a, &prompt, Some(wd.as_deref().unwrap_or(&scratch)), secs(r)).await?;
+                let start = out.find('{').unwrap_or(0);
+                let v: Value = serde_json::from_str(out[start..].trim()).unwrap_or_else(|_| json!({"response": out}));
+                if let Some(e) = v["error"]["message"].as_str() { return Err(Error::Provider(format!("Gemini CLI: {}", e.chars().take(400).collect::<String>()))); }
+                let text = v["response"].as_str().unwrap_or("").to_string();
+                let mut usage = est(&prompt, &text);
+                if let Some(models) = v["stats"]["models"].as_object() {
+                    let (mut i, mut o) = (0u64, 0u64);
+                    for (_, m) in models { i += m["tokens"]["prompt"].as_u64().unwrap_or(0); o += m["tokens"]["candidates"].as_u64().unwrap_or(0); }
+                    if i + o > 0 { usage = Usage { input_tokens: i, output_tokens: o, cost_usd: None }; }
+                }
+                Ok(LlmResponse { text, model: if r.model.is_empty() || r.model == "default" { "gemini-cli".into() } else { r.model.clone() }, json: None, usage })
             }
             "codex" => {
                 let f = std::env::temp_dir().join(format!("osar-codex-{}.txt", osar_core::new_id("x")));

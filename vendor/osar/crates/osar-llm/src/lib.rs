@@ -29,6 +29,10 @@ pub const PRESETS: &[(&str, &str, &str, bool, bool, &str)] = &[
     ("mistral", "openai-compat", "https://api.mistral.ai/v1", true, true, "mistral-small-latest"),
     ("xai", "openai-compat", "https://api.x.ai/v1", true, true, "grok-4"),
     ("openrouter", "openai-compat", "https://openrouter.ai/api/v1", true, true, "openai/gpt-4.1-mini"),
+    ("kimi", "openai-compat", "https://api.moonshot.ai/v1", true, true, "kimi-k2.6"),
+    ("zai", "openai-compat", "https://api.z.ai/api/paas/v4", true, true, "glm-4.6"),
+    ("zai-coding", "openai-compat", "https://api.z.ai/api/coding/paas/v4", true, true, "glm-4.6"),
+    ("nvidia", "openai-compat", "https://integrate.api.nvidia.com/v1", true, true, "meta/llama-3.3-70b-instruct"),
     ("together", "openai-compat", "https://api.together.xyz/v1", true, true, "meta-llama/Llama-3.3-70B-Instruct-Turbo"),
     ("ollama", "openai-compat", "http://127.0.0.1:11434/v1", false, true, "llama3.2"),
     ("lmstudio", "openai-compat", "http://127.0.0.1:1234/v1", false, true, "local-model"),
@@ -84,7 +88,7 @@ impl Gateway {
             "anthropic" => Arc::new(Anthropic { id: c.id.clone(), key: key.ok_or_else(|| Error::Invalid("Anthropic needs an API key".into()))?, base_url: if base.is_empty() { "https://api.anthropic.com".into() } else { base } }),
             "gemini" => Arc::new(Gemini { id: c.id.clone(), key: key.ok_or_else(|| Error::Invalid("Gemini needs an API key".into()))?, base_url: if base.is_empty() { "https://generativelanguage.googleapis.com".into() } else { base } }),
             "cli" => {
-                let bin_name = match c.cli_tool.as_str() { "claude-code" => "claude", "codex" => "codex", "kimi" => "kimi", "qwen-code" => "qwen", other => other };
+                let bin_name = match c.cli_tool.as_str() { "claude-code" => "claude", "codex" => "codex", "kimi" => "kimi", "qwen-code" => "qwen", "gemini-cli" => "gemini", other => other };
                 let bin = which(bin_name).ok_or_else(|| Error::Invalid(format!("{bin_name} is not installed or not on PATH")))?;
                 Arc::new(Cli { id: c.id.clone(), tool: c.cli_tool.clone(), bin, allowed_tools: vec![] })
             }
@@ -130,7 +134,7 @@ impl Gateway {
                 Err(e) => problems.push(format!("{id}: {e}")),
             }
         }
-        for (tool, bin) in [("claude-code", "claude"), ("codex", "codex"), ("kimi", "kimi"), ("qwen-code", "qwen")] {
+        for (tool, bin) in [("claude-code", "claude"), ("codex", "codex"), ("kimi", "kimi"), ("qwen-code", "qwen"), ("gemini-cli", "gemini")] {
             let id = format!("cli:{tool}");
             if !self.has(&id) && which(bin).is_some() {
                 let c = ProviderConfig { id: id.clone(), kind: "cli".into(), cli_tool: tool.into(), preset: "cli".into(), default_model: if tool == "claude-code" { "sonnet".into() } else { "default".into() }, ..Default::default() };

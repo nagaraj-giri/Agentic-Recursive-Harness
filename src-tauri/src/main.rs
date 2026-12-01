@@ -604,10 +604,7 @@ async fn browser_cmd(app: tauri::AppHandle, cmd: String) -> Result<Value, String
         "close" => { wv.close().map_err(err)?; return Ok(json!({"open": false})); }
         "external" => {
             let u = wv.url().map_err(err)?;
-            if matches!(u.scheme(), "http" | "https") {
-                #[cfg(windows)]
-                { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", u.as_str()]).creation_flags(0x08000000).spawn(); }
-            }
+            open_in_system_browser(u.as_str());
         }
         "url" => {}
         _ => return Err(format!("unknown browser command: {cmd}")),
@@ -732,6 +729,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             list_approvals, decide_approval, list_memory, search_memory, save_memory,
             list_tools, usage, traces, audit, read_artifact, chat_stream,
             browser_open, browser_bounds, browser_cmd,
+            open_external, detect_providers, signin_apps, signin_app, openrouter_signin,
             mem_add, mem_search, mem_list, mem_profile, mem_rebuild_profile, mem_relate, mem_update, mem_reinforce, mem_forget, mem_decay
         ])
         .build(tauri::generate_context!())?
@@ -741,4 +739,115 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     Ok(())
+}
+
+// ---------------------------------------------------------------- providers: sign-in, detection, links
+
+/// Open an http(s) page in the user's default browser.
+fn open_in_system_browser(url: &str) {
+    if !(url.starts_with("https://") || url.starts_with("http://")) { return; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x08000000).spawn();
+    }
+}
+
+#[tauri::command]
+async fn open_external(url: String) -> Result<Value, String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) { return Err("only web links can be opened".into()); }
+    open_in_system_browser(&url);
+    Ok(json!({"ok": true}))
+}
+
+/// Re-run provider detection (signed-in CLIs, local Ollama) after the user signs in or starts Ollama.
+#[tauri::command]
+async fn detect_providers(s: State<'_, ArhState>) -> Result<Value, String> {
+    let problems = s.rt.llm.load().await;
+    Ok(json!({"providers": s.rt.llm.list(), "problems": problems}))
+}
+
+const SIGNIN_APPS: &[(&str, &str, &str, &str)] = &[
+    // (tool, binary, sign-in args, install command)
+    ("claude-code", "claude", "", "npm install -g @anthropic-ai/claude-code"),
+    ("codex", "codex", "login", "npm install -g @openai/codex"),
+    ("gemini-cli", "gemini", "", "npm install -g @google/gemini-cli"),
+    ("kimi", "kimi", "", "uv tool install --python 3.13 kimi-cli"),
+    ("qwen-code", "qwen", "", "npm install -g @qwen-code/qwen-code"),
+];
+
+fn on_path(bin: &str) -> bool {
+    let exts = ["", ".exe", ".cmd", ".bat"];
+    std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| exts.iter().any(|e| d.join(format!("{bin}{e}")).is_file()))).unwrap_or(false)
+        || dirs_home().map(|h| exts.iter().any(|e| h.join(".local").join("bin").join(format!("{bin}{e}")).is_file())).unwrap_or(false)
+}
+fn dirs_home() -> Option<std::path::PathBuf> { std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from) }
+
+#[tauri::command]
+async fn signin_apps() -> Result<Value, String> {
+    Ok(json!(SIGNIN_APPS.iter().map(|(t, b, _, i)| json!({"tool": t, "bin": b, "installed": on_path(b), "install": i})).collect::<Vec<_>>()))
+}
+
+/// Open a visible console that runs the app's own sign-in (or its installer). The user completes it there;
+/// ARH never sees the password or the token.
+#[tauri::command]
+async fn signin_app(tool: String, install: Option<bool>) -> Result<Value, String> {
+    let (_, bin, args, inst) = SIGNIN_APPS.iter().find(|a| a.0 == tool).ok_or("unknown app")?;
+    let line = if install.unwrap_or(false) { inst.to_string() } else if args.is_empty() { bin.to_string() } else { format!("{bin} {args}") };
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd").args(["/c", "start", "ARH sign-in", "cmd", "/k", &line]).spawn().map_err(err)?;
+    }
+    Ok(json!({"ok": true, "ran": line}))
+}
+
+/// OpenRouter OAuth (PKCE): opens OpenRouter in the browser, catches the redirect on localhost:3000,
+/// exchanges the code for a key and saves it to the Windows credential store.
+#[tauri::command]
+async fn openrouter_signin(s: State<'_, ArhState>) -> Result<Value, String> {
+    use base64::Engine;
+    use rand::RngCore;
+    use sha2::Digest;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let mut raw = [0u8; 48];
+    rand::rng().fill_bytes(&mut raw);
+    let verifier = b64.encode(raw);
+    let challenge = b64.encode(sha2::Sha256::digest(verifier.as_bytes()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await
+        .map_err(|e| format!("Port 3000 is in use ({e}). Close the program using it, or paste an OpenRouter key instead."))?;
+    let callback = "http://localhost:3000/arh/openrouter";
+    open_in_system_browser(&format!("https://openrouter.ai/auth?callback_url={}&code_challenge={challenge}&code_challenge_method=S256",
+        callback.replace(':', "%3A").replace('/', "%2F")));
+    let wait = async {
+        loop {
+            let (mut sock, _) = listener.accept().await?;
+            let mut buf = vec![0u8; 8192];
+            let n = sock.read(&mut buf).await?;
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let path = req.lines().next().unwrap_or("").split_whitespace().nth(1).unwrap_or("").to_string();
+            if !path.starts_with("/arh/openrouter") {
+                let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                continue;
+            }
+            let code = path.split_once('?').map(|(_, q)| q).unwrap_or("").split('&')
+                .find_map(|kv| kv.strip_prefix("code=")).map(|c| c.to_string());
+            let body = if code.is_some() { "<h3>Signed in. You can close this tab and go back to ARH.</h3>" } else { "<h3>Sign-in was cancelled.</h3>" };
+            let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = sock.write_all(resp.as_bytes()).await;
+            return Ok::<Option<String>, std::io::Error>(code);
+        }
+    };
+    let code = tokio::time::timeout(std::time::Duration::from_secs(300), wait).await
+        .map_err(|_| "Sign-in timed out after 5 minutes.".to_string())?
+        .map_err(err)?
+        .ok_or("Sign-in was cancelled.")?;
+    let v: Value = reqwest::Client::new().post("https://openrouter.ai/api/v1/auth/keys")
+        .json(&json!({"code": code, "code_verifier": verifier, "code_challenge_method": "S256"}))
+        .timeout(std::time::Duration::from_secs(30)).send().await.map_err(err)?
+        .json().await.map_err(err)?;
+    let key = v["key"].as_str().ok_or_else(|| format!("OpenRouter did not return a key: {}", v.to_string().chars().take(200).collect::<String>()))?;
+    let cfg = osar_llm::ProviderConfig { id: "openrouter".into(), preset: "openrouter".into(), ..Default::default() };
+    s.rt.llm.add_provider(cfg, Some(key)).map_err(err)?;
+    Ok(json!({"ok": true, "id": "openrouter"}))
 }
