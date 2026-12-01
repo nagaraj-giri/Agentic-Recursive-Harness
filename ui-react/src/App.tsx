@@ -210,60 +210,21 @@ export default function App() {
   // Agent Notifications Tray State
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [notificationFilter, setNotificationFilter] = useState('All');
-  const [agentNotifications, setAgentNotifications] = useState([
-    {
-      id: 'notif-1',
-      type: 'completed',
-      badge: 'Task Completed',
-      title: 'Inspect latest Musaid repo commit finished',
-      detail: 'Opus 5.5 ran 2 commands, verified Supabase RLS policies, and synced MEMORY.md.',
-      time: '4m ago',
-      unread: true,
-      targetView: 'ai-chat',
-      threadId: 'chat-agentic'
-    },
-    {
-      id: 'notif-2',
-      type: 'scheduled',
-      badge: 'Scheduled Run',
-      title: 'Daily Dubai AI & Data role scan completed',
-      detail: 'Found 14 new matching jobs on LinkedIn (Keeta, Talabat, Careem) ready to sync.',
-      time: '28m ago',
-      unread: true,
-      targetView: 'scheduled'
-    },
-    {
-      id: 'notif-3',
-      type: 'approval',
-      badge: 'Approval Needed',
-      title: 'Auto-apply & update Career Tracker Sheet?',
-      detail: 'Musaid Agent prepared 3 tailored applications for Dubai roles and awaits confirmation.',
-      time: '1h ago',
-      unread: true,
-      targetView: 'sheets',
-      requiresApproval: true
-    },
-    {
-      id: 'notif-4',
-      type: 'artifact',
-      badge: 'Artifact Ready',
-      title: 'Dubai Hiring Trends 2026 report generated',
-      detail: 'Interactive benchmark artifact saved under Your Artifacts with salary percentiles.',
-      time: '2h ago',
-      unread: false,
-      targetView: 'artifacts'
-    },
-    {
-      id: 'notif-5',
-      type: 'completed',
-      badge: 'Task Completed',
-      title: 'ATS Resume Keywords optimized',
-      detail: 'Updated "Optimize resume with Dubai keywords" and moved card to review.',
-      time: 'Yesterday',
-      unread: false,
-      targetView: 'tasks'
-    }
-  ]);
+  // Real alerts: agent tasks, approvals, questions, chat replies, new outputs, memory. Persisted locally.
+  const [agentNotifications, setAgentNotifications] = useState(() => {
+    try { const v = JSON.parse(localStorage.getItem('arh.notifs.v2') || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+  });
+  React.useEffect(() => { try { localStorage.setItem('arh.notifs.v2', JSON.stringify(agentNotifications.slice(0, 150))); } catch {} }, [agentNotifications]);
+  const notify = React.useCallback((n) => setAgentNotifications((prev) => {
+    if (n.key && prev.some((x) => x.key === n.key)) return prev;
+    return [{ id: 'n-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), unread: true, ...n }, ...prev].slice(0, 150);
+  }), []);
+  const resolveNotification = (key, patch) => setAgentNotifications((prev) => prev.map((n) => (n.key === key ? { ...n, ...patch } : n)));
+  const agoText = (ms) => {
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 60) return 'just now'; if (s < 3600) return `${Math.floor(s / 60)}m ago`; if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+    return new Date(ms).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  };
 
   const unreadNotificationsCount = agentNotifications.filter((n) => n.unread).length;
 
@@ -272,32 +233,23 @@ export default function App() {
   };
 
   const handleNotificationAction = (notif) => {
-    setAgentNotifications((prev) =>
-      prev.map((n) => (n.id === notif.id ? { ...n, unread: false } : n))
-    );
-    if (notif.threadId) {
-      setActiveChatThreadId(notif.threadId);
-    }
+    setAgentNotifications((prev) => prev.map((n) => (n.id === notif.id ? { ...n, unread: false } : n)));
     setIsNotificationsOpen(false);
-    navigateTo(notif.targetView);
+    if (notif.threadId && chatThreads.some((t) => t.id === notif.threadId)) { setActiveChatThreadId(notif.threadId); navigateTo('ai-chat'); return; }
+    if (notif.output) { openOutput(notif.output); return; }
+    if (notif.jobId) { setPanelMode('overview'); setIsRightSidebarOpen(true); return; }
+    if (notif.targetView) navigateTo(notif.targetView);
   };
 
-  const handleApproveNotification = (e, notifId) => {
+  const handleApproveNotification = async (e, notif, approve) => {
     e.stopPropagation();
-    setAgentNotifications((prev) =>
-      prev.map((n) =>
-        n.id === notifId
-          ? {
-              ...n,
-              unread: false,
-              requiresApproval: false,
-              badge: 'Approved & Synced',
-              type: 'completed',
-              detail: 'Approved! Synced 3 Dubai applications into Career Sheets.'
-            }
-          : n
-      )
-    );
+    try {
+      await api.decide(notif.approvalId, approve);
+      resolveNotification(notif.key, { unread: false, requiresApproval: false, type: approve ? 'completed' : 'failed',
+        badge: approve ? 'Approved' : 'Denied', detail: (approve ? 'You approved: ' : 'You denied: ') + notif.detail });
+    } catch (err) {
+      resolveNotification(notif.key, { error: String(err) });
+    }
   };
 
   // Home Prompt Bar states
@@ -614,6 +566,55 @@ export default function App() {
     return () => { unsubs.forEach((p) => p.then((f) => f())); };
   }, []);
 
+  // ---- Alerts: turn real runtime events into notifications ----
+  const viewRef = React.useRef(activeView); viewRef.current = activeView;
+  const threadRef = React.useRef(activeChatThreadId); threadRef.current = activeChatThreadId;
+  const threadsRef = React.useRef(chatThreads); threadsRef.current = chatThreads;
+  React.useEffect(() => {
+    const unsubs = [];
+    const looking = (chatId) => viewRef.current === 'ai-chat' && threadRef.current === chatId && !document.hidden;
+    const threadOfJob = (jobId) => threadsRef.current.find((t) => (t.jobIds || []).includes(jobId));
+    const jobTitle = (id) => api.jobView(id).then((v) => v?.job?.title || v?.job?.request || 'Agent task').catch(() => 'Agent task');
+    const clip = (t, n = 140) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n - 1) + '…' : x; };
+    const addApproval = (a) => notify({
+      key: 'appr-' + a.id, type: 'approval', badge: 'Needs your OK', requiresApproval: true, approvalId: a.id, jobId: a.job_id,
+      title: `Agent wants to use ${a.tool}`, detail: clip(a.reason || JSON.stringify(a.args || {}), 160), threadId: threadOfJob(a.job_id)?.id,
+    });
+    api.approvals('pending').then((list) => (list || []).forEach(addApproval)).catch(() => {});
+    unsubs.push(on('osar://event', async (e) => {
+      if (!e?.job_id) return;
+      const d = e.data || {};
+      if (e.kind === 'approval.requested') {
+        const list = await api.approvals('pending').catch(() => []);
+        (list || []).filter((a) => a.job_id === e.job_id).forEach(addApproval);
+      } else if (e.kind === 'job.waiting') {
+        notify({ key: 'q-' + e.job_id + '-' + e.at, type: 'question', badge: 'Question for you', jobId: e.job_id, threadId: threadOfJob(e.job_id)?.id,
+          title: await jobTitle(e.job_id), detail: clip(d.question || 'The agent needs an answer to continue.') });
+      } else if (e.kind === 'job.done') {
+        notify({ key: 'done-' + e.job_id, type: 'completed', badge: 'Task done', jobId: e.job_id, threadId: threadOfJob(e.job_id)?.id,
+          title: await jobTitle(e.job_id), detail: clip(d.result || 'Finished. Open it to see the result.') });
+      } else if (e.kind === 'job.failed') {
+        notify({ key: 'fail-' + e.job_id, type: 'failed', badge: 'Task failed', jobId: e.job_id, threadId: threadOfJob(e.job_id)?.id,
+          title: await jobTitle(e.job_id), detail: clip(d.error || 'The task stopped with an error.') });
+      }
+    }));
+    unsubs.push(on('chat://done', ({ chat_id, text }) => {
+      if (looking(chat_id)) return;
+      const t = threadsRef.current.find((x) => x.id === chat_id);
+      notify({ key: 'reply-' + chat_id + '-' + Date.now(), type: 'completed', badge: 'Reply ready', threadId: chat_id, title: t?.title || 'Chat', detail: clip(text) });
+    }));
+    unsubs.push(on('chat://error', ({ chat_id, error }) => {
+      const t = threadsRef.current.find((x) => x.id === chat_id);
+      notify({ key: 'cerr-' + chat_id + '-' + Date.now(), type: 'failed', badge: 'Reply failed', threadId: chat_id, title: t?.title || 'Chat', detail: clip(error) });
+    }));
+    unsubs.push(on('chat://context', (c) => {
+      if (c.kind !== 'memory') return;
+      for (const m of c.learned || []) notify({ key: 'mem-' + m.text, type: 'memory', badge: 'Learned', threadId: c.chat_id, title: 'Saved to memory', detail: clip(m.text), unread: false });
+      for (const m of c.updated || []) notify({ key: 'memu-' + m.text, type: 'memory', badge: 'Memory updated', threadId: c.chat_id, title: 'Updated a memory', detail: clip(m.text + (m.was ? ` (was: ${m.was})` : '')), unread: false });
+    }));
+    return () => { unsubs.forEach((p) => p.then((f) => f())); };
+  }, []);
+
   // Load real backend data for the right panel + session context
   React.useEffect(() => {
     const load = () => {
@@ -636,6 +637,18 @@ export default function App() {
     const un = on('osar://job', () => { clearTimeout(soon); soon = setTimeout(load, 600); });
     return () => { clearInterval(t); clearTimeout(soon); un.then((f) => f()); };
   }, []);
+
+  const seenOutputs = React.useRef(null);
+  React.useEffect(() => {
+    const keys = realArtifacts.map((a) => a.job + '/' + a.file);
+    if (seenOutputs.current === null) { if (keys.length) seenOutputs.current = new Set(keys); return; }
+    for (const a of realArtifacts) {
+      const k = a.job + '/' + a.file;
+      if (seenOutputs.current.has(k)) continue;
+      seenOutputs.current.add(k);
+      notify({ key: 'out-' + k, type: 'artifact', badge: 'New output', output: a, jobId: a.job, title: a.file.split('/').pop(), detail: a.title || '' });
+    }
+  }, [realArtifacts]);
 
   // Horizontal resize of the right panel via mouse drag
   React.useEffect(() => {
@@ -976,7 +989,6 @@ export default function App() {
   const navItems = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'search', label: 'Search', shortcut: '⌘K', icon: Search },
-    { id: 'projects', label: 'Projects', icon: FolderKanban },
     { id: 'artifacts', label: 'Artifacts', icon: FileText },
     { id: 'scheduled', label: 'Scheduled', icon: Clock },
     { id: 'plugins', label: 'Plugins', icon: Puzzle },
@@ -1494,135 +1506,6 @@ export default function App() {
               })}
             </nav>
 
-            {/* Workspace Section */}
-            <div className={`mt-5 pt-4 border-t border-indigo-100/70 ${isSidebarCollapsed ? 'hidden' : ''}`}>
-              <div className="px-2.5 flex items-center justify-between text-[11px] font-semibold text-slate-400 mb-1.5">
-                <span>Workspace</span>
-                <span className="text-[9px] font-bold uppercase tracking-wider bg-indigo-50 text-[#635BFF] border border-indigo-100 px-1.5 py-0.5 rounded-full">
-                  Coming Soon
-                </span>
-              </div>
-              <div className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[13px] font-medium text-slate-500 bg-white/70 border border-indigo-100/60 cursor-default">
-                <span className="flex items-center gap-2">
-                  <span className="w-4 h-4 rounded-full bg-gradient-to-tr from-[#FF8A00] to-[#FF2E93] flex items-center justify-center text-[9px] text-white font-bold opacity-85">
-                    D
-                  </span>
-                  <span>Dubai Team</span>
-                </span>
-              </div>
-            </div>
-
-            {/* Personal Spaces Section */}
-            <div className={`mt-4 pt-3 border-t border-indigo-100/70 ${isSidebarCollapsed ? 'hidden' : ''}`}>
-              <div className="px-2.5 flex items-center justify-between text-[11px] font-semibold text-slate-400 mb-1.5">
-                <span>Personal</span>
-                <button
-                  onClick={() => setIsCreatingSpace(!isCreatingSpace)}
-                  className="p-0.5 rounded hover:bg-indigo-50 text-slate-500 hover:text-[#635BFF] transition cursor-pointer"
-                  title="Create New Space"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {isCreatingSpace && (
-                <form onSubmit={handleCreateSpace} className="px-1.5 mb-2 flex gap-1">
-                  <input
-                    type="text"
-                    value={newSpaceName}
-                    onChange={(e) => setNewSpaceName(e.target.value)}
-                    placeholder="New Space name..."
-                    className="w-full text-[11px] bg-white border border-indigo-200 rounded-lg px-2 py-1 focus:outline-none"
-                    autoFocus
-                  />
-                  <button
-                    type="submit"
-                    className="bg-[#635BFF] text-white text-[10px] font-semibold px-2 rounded-lg"
-                  >
-                    Add
-                  </button>
-                </form>
-              )}
-
-              <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
-                {personalSpaces.map((sp) => {
-                  const isExpanded = !!expandedSpaces[sp.id];
-                  const isSelectedSpace = activeView === 'space-detail' && activeSpaceId === sp.id;
-                  return (
-                    <div key={sp.id}>
-                      <div
-                        className={`flex items-center justify-between px-2 py-1.5 rounded-xl text-[13px] font-medium transition cursor-pointer ${
-                          isSelectedSpace
-                            ? 'bg-indigo-50 text-[#635BFF] font-semibold'
-                            : 'text-slate-700 hover:bg-indigo-50/50'
-                        }`}
-                      >
-                        <button
-                          onClick={() => {
-                            setActiveSpaceId(sp.id);
-                            if (sp.folders[0]) setActiveFolderId(sp.folders[0].id);
-                            navigateTo('space-detail');
-                          }}
-                          className="flex items-center gap-2 flex-1 text-left truncate"
-                        >
-                          <span
-                            className={`w-4 h-4 rounded-md bg-gradient-to-tr ${sp.color} flex items-center justify-center text-[9px] text-white font-bold shrink-0`}
-                          >
-                            {sp.initial}
-                          </span>
-                          <span className="truncate">{sp.name}</span>
-                        </button>
-                        <button
-                          onClick={() =>
-                            setExpandedSpaces((prev) => ({ ...prev, [sp.id]: !prev[sp.id] }))
-                          }
-                          className="p-0.5 text-slate-400 hover:text-slate-600"
-                        >
-                          {isExpanded ? (
-                            <ChevronDown className="w-3 h-3" />
-                          ) : (
-                            <ChevronRight className="w-3 h-3" />
-                          )}
-                        </button>
-                      </div>
-
-                      {isExpanded && (
-                        <div className="pl-5 pr-1 py-0.5 space-y-0.5">
-                          {sp.folders.map((fld) => {
-                            const isFldActive =
-                              activeView === 'space-detail' &&
-                              activeSpaceId === sp.id &&
-                              activeFolderId === fld.id;
-                            return (
-                              <button
-                                key={fld.id}
-                                onClick={() => {
-                                  setActiveSpaceId(sp.id);
-                                  setActiveFolderId(fld.id);
-                                  navigateTo('space-detail');
-                                }}
-                                className={`w-full flex items-center justify-between px-2 py-1 rounded-lg text-[11px] transition ${
-                                  isFldActive
-                                    ? 'bg-indigo-100/80 text-[#635BFF] font-semibold'
-                                    : 'text-slate-500 hover:bg-indigo-50/50 hover:text-slate-800'
-                                }`}
-                              >
-                                <span className="flex items-center gap-1.5 truncate">
-                                  <Folder className="w-3 h-3 text-amber-500 shrink-0" />
-                                  <span className="truncate">{fld.name}</span>
-                                </span>
-                                <span className="text-[9px] text-slate-400">{fld.items.length}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
             {/* Recent Chats Section */}
             <div className={`mt-4 pt-3 border-t border-indigo-100/70 ${isSidebarCollapsed ? 'hidden' : ''}`}>
               <div className="px-2.5 flex items-center justify-between text-[11px] font-semibold text-slate-400 mb-1.5">
@@ -2044,196 +1927,8 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 text-slate-500">
-                  <button
-                    onClick={() => setIsNotificationsOpen((prev) => !prev)}
-                    className={`p-1.5 rounded-full transition relative cursor-pointer ${
-                      isNotificationsOpen
-                        ? 'bg-indigo-100 text-[#635BFF]'
-                        : 'hover:bg-white/80 text-slate-500'
-                    }`}
-                    title="Agent Notifications & Alerts"
-                  >
-                    <Bell className="w-4 h-4" />
-                    {unreadNotificationsCount > 0 && (
-                      <span className="min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center absolute -top-0.5 -right-0.5 shadow-2xs">
-                        {unreadNotificationsCount}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => navigateTo('ai-chat')}
-                    className="p-1.5 rounded-full hover:bg-white/80 transition"
-                    title="AI Help"
-                  >
-                    <HelpCircle className="w-4 h-4" />
-                  </button>
-                </div>
+
               </div>
-
-              {/* Agent Notifications Slide-Over Tray */}
-              {isNotificationsOpen && (
-                <>
-                  <div
-                    onClick={() => setIsNotificationsOpen(false)}
-                    className="fixed inset-0 z-30 bg-slate-900/15 backdrop-blur-[1px]"
-                  />
-                  <div className="fixed top-14 right-4 sm:right-6 z-40 w-[340px] sm:w-[390px] max-h-[82vh] bg-white/95 backdrop-blur-xl rounded-2xl shadow-2xl shadow-indigo-950/15 border border-indigo-100 flex flex-col overflow-hidden">
-                    {/* Tray Header */}
-                    <div className="px-4 py-3.5 bg-[#FAF9FE] border-b border-indigo-100/80 flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-xl bg-indigo-50 border border-indigo-100 text-[#635BFF] flex items-center justify-center">
-                          <Bell className="w-3.5 h-3.5" />
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <h3 className="text-xs font-bold text-slate-900">Agent Alerts</h3>
-                            {unreadNotificationsCount > 0 && (
-                              <span className="text-[10px] font-bold bg-indigo-50 text-[#635BFF] border border-indigo-200/80 px-1.5 py-0.2 rounded-full">
-                                {unreadNotificationsCount} new
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[10px] text-slate-500">
-                            Completed tasks, schedules & approvals
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        {unreadNotificationsCount > 0 && (
-                          <button
-                            onClick={markAllNotificationsRead}
-                            className="text-[11px] font-semibold text-[#635BFF] hover:underline px-1.5 py-1 cursor-pointer"
-                          >
-                            Mark all read
-                          </button>
-                        )}
-                        <button
-                          onClick={() => setIsNotificationsOpen(false)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-indigo-50/60 cursor-pointer"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Filter Pills */}
-                    <div className="px-3.5 py-2 border-b border-indigo-50 bg-white flex items-center gap-1 overflow-x-auto no-scrollbar">
-                      {[
-                        { id: 'All', label: 'All' },
-                        { id: 'completed', label: 'Completed' },
-                        { id: 'scheduled', label: 'Scheduled' },
-                        { id: 'approval', label: 'Approvals' },
-                        { id: 'artifact', label: 'Artifacts' },
-                      ].map((tab) => {
-                        const active = notificationFilter === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            onClick={() => setNotificationFilter(tab.id)}
-                            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition shrink-0 cursor-pointer ${
-                              active
-                                ? 'bg-indigo-50 text-[#635BFF] border border-indigo-200/80'
-                                : 'text-slate-500 hover:bg-slate-100/70'
-                            }`}
-                          >
-                            {tab.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Notifications List */}
-                    <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-                      {agentNotifications
-                        .filter(
-                          (n) =>
-                            notificationFilter === 'All' || n.type === notificationFilter
-                        )
-                        .map((notif) => {
-                          const badgeColors =
-                            notif.type === 'completed'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
-                              : notif.type === 'scheduled'
-                              ? 'bg-indigo-50 text-[#635BFF] border-indigo-200/80'
-                              : notif.type === 'approval'
-                              ? 'bg-amber-50 text-amber-700 border-amber-200/80'
-                              : 'bg-pink-50 text-pink-700 border-pink-200/80';
-
-                          const IconComp =
-                            notif.type === 'completed'
-                              ? CheckCircle2
-                              : notif.type === 'scheduled'
-                              ? Clock
-                              : notif.type === 'approval'
-                              ? Zap
-                              : Sparkles;
-
-                          return (
-                            <div
-                              key={notif.id}
-                              onClick={() => handleNotificationAction(notif)}
-                              className={`p-3 rounded-2xl border transition cursor-pointer group ${
-                                notif.unread
-                                  ? 'bg-indigo-50/35 border-indigo-200/90 hover:bg-indigo-50/60'
-                                  : 'bg-white border-indigo-100/70 hover:border-indigo-200'
-                              }`}
-                            >
-                              <div className="flex items-start justify-between gap-2 mb-1">
-                                <span
-                                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${badgeColors}`}
-                                >
-                                  <IconComp className="w-2.5 h-2.5" />
-                                  <span>{notif.badge}</span>
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-[10px] text-slate-400">{notif.time}</span>
-                                  {notif.unread && (
-                                    <span className="w-2 h-2 rounded-full bg-[#635BFF]" />
-                                  )}
-                                </div>
-                              </div>
-
-                              <p className="text-xs font-bold text-slate-900 group-hover:text-[#635BFF] transition">
-                                {notif.title}
-                              </p>
-                              <p className="text-[11px] text-slate-600 leading-relaxed mt-0.5">
-                                {notif.detail}
-                              </p>
-
-                              {notif.requiresApproval ? (
-                                <div className="flex items-center gap-2 mt-2.5 pt-2 border-t border-indigo-100/70">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => handleApproveNotification(e, notif.id)}
-                                    className="bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 text-white text-[11px] font-semibold px-3 py-1 rounded-xl shadow-2xs transition cursor-pointer"
-                                  >
-                                    Approve & Sync
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleNotificationAction(notif)}
-                                    className="text-[11px] font-semibold text-slate-600 hover:text-[#635BFF] px-2 py-1 rounded-xl hover:bg-white transition cursor-pointer"
-                                  >
-                                    Review Sheet
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="flex items-center justify-end mt-1.5">
-                                  <span className="text-[10px] font-semibold text-[#635BFF] opacity-80 group-hover:opacity-100 inline-flex items-center gap-0.5">
-                                    <span>Open details</span>
-                                    <ArrowRight className="w-2.5 h-2.5" />
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                    </div>
-                  </div>
-                </>
-              )}
 
               {/* Center Hero Prompt Box */}
               <div className="max-w-2xl w-full mx-auto my-auto py-8 flex flex-col items-center text-center z-10">
@@ -4118,6 +3813,182 @@ export default function App() {
           />
           </>
         )}
+        {/* Alerts tray (opened from the bell in the right rail) */}
+              {/* Agent Notifications Slide-Over Tray */}
+        {isNotificationsOpen && (
+          <>
+            <div
+              onClick={() => setIsNotificationsOpen(false)}
+              className="fixed inset-0 z-30 bg-slate-900/15 backdrop-blur-[1px]"
+            />
+            <div className="fixed top-2 right-14 z-40 w-[340px] sm:w-[390px] max-h-[82vh] bg-white/95 backdrop-blur-xl rounded-2xl shadow-2xl shadow-indigo-950/15 border border-indigo-100 flex flex-col overflow-hidden">
+              {/* Tray Header */}
+              <div className="px-4 py-3.5 bg-[#FAF9FE] border-b border-indigo-100/80 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-xl bg-indigo-50 border border-indigo-100 text-[#635BFF] flex items-center justify-center">
+                    <Bell className="w-3.5 h-3.5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="text-xs font-bold text-slate-900">Agent Alerts</h3>
+                      {unreadNotificationsCount > 0 && (
+                        <span className="text-[10px] font-bold bg-indigo-50 text-[#635BFF] border border-indigo-200/80 px-1.5 py-0.2 rounded-full">
+                          {unreadNotificationsCount} new
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-500">
+                      Tasks, approvals, replies, outputs & memory
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {unreadNotificationsCount > 0 && (
+                    <button
+                      onClick={markAllNotificationsRead}
+                      className="text-[11px] font-semibold text-[#635BFF] hover:underline px-1.5 py-1 cursor-pointer"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setIsNotificationsOpen(false)}
+                    className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-indigo-50/60 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Filter Pills */}
+              <div className="px-3.5 py-2 border-b border-indigo-50 bg-white flex items-center gap-1 overflow-x-auto no-scrollbar">
+                {[
+                  { id: 'All', label: 'All' },
+                  { id: 'needs', label: 'Needs you' },
+                  { id: 'completed', label: 'Done' },
+                  { id: 'failed', label: 'Failed' },
+                  { id: 'artifact', label: 'Outputs' },
+                  { id: 'memory', label: 'Memory' },
+                ].map((tab) => {
+                  const active = notificationFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setNotificationFilter(tab.id)}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-indigo-50 text-[#635BFF] border border-indigo-200/80'
+                          : 'text-slate-500 hover:bg-slate-100/70'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Notifications List */}
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+                {agentNotifications.length === 0 && (
+                  <p className="text-center text-xs text-slate-400 py-10">No alerts yet. Finished tasks, approvals, replies and new outputs show up here.</p>
+                )}
+                {agentNotifications
+                  .filter(
+                    (n) =>
+                      notificationFilter === 'All' ||
+                      (notificationFilter === 'needs' ? n.type === 'approval' || n.type === 'question' : n.type === notificationFilter)
+                  )
+                  .map((notif) => {
+                    const badgeColors =
+                      notif.type === 'completed'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                        : notif.type === 'failed'
+                        ? 'bg-rose-50 text-rose-700 border-rose-200/80'
+                        : notif.type === 'approval' || notif.type === 'question'
+                        ? 'bg-amber-50 text-amber-700 border-amber-200/80'
+                        : notif.type === 'memory'
+                        ? 'bg-indigo-50 text-[#635BFF] border-indigo-200/80'
+                        : 'bg-pink-50 text-pink-700 border-pink-200/80';
+
+                    const IconComp =
+                      notif.type === 'completed'
+                        ? CheckCircle2
+                        : notif.type === 'failed'
+                        ? X
+                        : notif.type === 'approval' || notif.type === 'question'
+                        ? Zap
+                        : notif.type === 'memory'
+                        ? Layers
+                        : Sparkles;
+
+                    return (
+                      <div
+                        key={notif.id}
+                        onClick={() => handleNotificationAction(notif)}
+                        className={`p-3 rounded-2xl border transition cursor-pointer group ${
+                          notif.unread
+                            ? 'bg-indigo-50/35 border-indigo-200/90 hover:bg-indigo-50/60'
+                            : 'bg-white border-indigo-100/70 hover:border-indigo-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2 mb-1">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${badgeColors}`}
+                          >
+                            <IconComp className="w-2.5 h-2.5" />
+                            <span>{notif.badge}</span>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] text-slate-400">{agoText(notif.at)}</span>
+                            {notif.unread && (
+                              <span className="w-2 h-2 rounded-full bg-[#635BFF]" />
+                            )}
+                          </div>
+                        </div>
+
+                        <p className="text-xs font-bold text-slate-900 group-hover:text-[#635BFF] transition">
+                          {notif.title}
+                        </p>
+                        <p className="text-[11px] text-slate-600 leading-relaxed mt-0.5">
+                          {notif.detail}
+                        </p>
+
+                        {notif.requiresApproval ? (
+                          <div className="flex items-center gap-2 mt-2.5 pt-2 border-t border-indigo-100/70">
+                            <button
+                              type="button"
+                              onClick={(e) => handleApproveNotification(e, notif, true)}
+                              className="bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 text-white text-[11px] font-semibold px-3 py-1 rounded-xl shadow-2xs transition cursor-pointer"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => handleApproveNotification(e, notif, false)}
+                              className="text-[11px] font-semibold text-slate-600 hover:text-rose-600 px-2 py-1 rounded-xl hover:bg-white transition cursor-pointer"
+                            >
+                              Deny
+                            </button>
+                            {notif.error && <span className="text-[10px] text-rose-600">{notif.error}</span>}
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-end mt-1.5">
+                            <span className="text-[10px] font-semibold text-[#635BFF] opacity-80 group-hover:opacity-100 inline-flex items-center gap-0.5">
+                              <span>Open details</span>
+                              <ArrowRight className="w-2.5 h-2.5" />
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          </>
+        )}
+
+
         {/* Right rail: separate icons for the browser and for task progress / outputs / context */}
         <nav aria-label="Side panel" className="hidden md:flex flex-col items-center gap-1 w-11 py-2.5 bg-[#F8F9FC] border-l border-indigo-100/80 shrink-0">
           {[
@@ -4133,6 +4004,16 @@ export default function App() {
               </button>
             );
           })}
+          <div className="flex-1" />
+          <button onClick={() => setIsNotificationsOpen((v) => !v)} aria-pressed={isNotificationsOpen} aria-label={`Alerts${unreadNotificationsCount ? `, ${unreadNotificationsCount} new` : ''}`} title="Alerts"
+            className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition ${isNotificationsOpen ? 'bg-white text-[#635BFF] shadow-2xs border border-indigo-100' : 'text-slate-500 hover:text-[#635BFF] hover:bg-indigo-50/70'}`}>
+            <Bell className="w-4 h-4" />
+            {unreadNotificationsCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
+                {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+              </span>
+            )}
+          </button>
         </nav>
       </div>
     </div>
