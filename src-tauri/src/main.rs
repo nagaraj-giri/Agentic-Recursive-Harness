@@ -337,11 +337,16 @@ async fn chat_stream(s: State<'_, ArhState>, app: tauri::AppHandle, chat_id: Str
     if let Ok(profile) = s.mem.profile("local") {
         if !profile.trim().is_empty() { sys.push_str("\n\nUSER PROFILE (always-on):\n"); sys.push_str(&profile); }
     }
+    let mut ctx_mem: Vec<Value> = vec![];
+    let profile_used = s.mem.profile("local").map(|p| !p.trim().is_empty()).unwrap_or(false);
     if !last_user.trim().is_empty() {
         if let Ok(hits) = s.mem.search("local", &last_user, 5, false).await {
             if !hits.is_empty() {
                 sys.push_str("\n\nRELEVANT MEMORIES (use if helpful, ignore if not):\n");
-                for h in &hits { sys.push_str(&format!("- [{}] {}\n", h.node.kind.as_str(), h.node.text)); }
+                for h in &hits {
+                    sys.push_str(&format!("- [{}] {}\n", h.node.kind.as_str(), h.node.text));
+                    ctx_mem.push(json!({"id": h.node.id, "kind": h.node.kind.as_str(), "text": h.node.text, "score": h.score}));
+                }
             }
         }
         // episodic capture (decays unless reinforced); dreaming worker refines later
@@ -355,6 +360,12 @@ async fn chat_stream(s: State<'_, ArhState>, app: tauri::AppHandle, chat_id: Str
     let req = LlmRequest { messages: msgs, max_tokens: Some(4096), timeout_secs: Some(300), ..Default::default() };
     let cx = Ctx { principal: me(), ..Default::default() };
     let ret_id = chat_id.clone();
+    // Session ledger for the side panel: what this turn drew on.
+    let _ = app.emit_to("main", "chat://context", json!({
+        "chat_id": chat_id, "kind": "turn",
+        "memory_used": ctx_mem, "profile_used": profile_used,
+        "links": links_in(&last_user), "effort": effort,
+    }));
     let mem = s.mem.clone();
     let dream_user = last_user.clone();
     let high = high_effort;
@@ -389,7 +400,8 @@ async fn chat_stream(s: State<'_, ArhState>, app: tauri::AppHandle, chat_id: Str
                 let mem2 = mem.clone();
                 let u = dream_user.clone();
                 let a = resp.text.clone();
-                tauri::async_runtime::spawn(async move { dream(rt2, mem2, u, a).await; });
+                let notify = (app.clone(), chat_id.clone());
+                tauri::async_runtime::spawn(async move { dream(rt2, mem2, u, a, Some(notify)).await; });
             }
             Err(e) => {
                 let _ = app.emit("chat://error", json!({"chat_id": chat_id, "error": e.to_string()}));
@@ -422,7 +434,9 @@ async fn verify_answer(rt: &Arc<Runtime>, agent: &Agent, cx: &Ctx, question: &st
 
 /// Dreaming worker: extract atomic facts/preferences from an exchange, link relations, rebuild profile.
 /// Fire-and-forget; failures are silent (memory is best-effort, never blocks chat).
-async fn dream(rt: Arc<Runtime>, mem: Arc<arh_memory::MemoryEngine>, user: String, assistant: String) {
+async fn dream(rt: Arc<Runtime>, mem: Arc<arh_memory::MemoryEngine>, user: String, assistant: String, notify: Option<(tauri::AppHandle, String)>) {
+    let mut learned: Vec<Value> = vec![];
+    let mut updated: Vec<Value> = vec![];
     if user.trim().len() < 12 || assistant.trim().len() < 12 { return; }
     let schema = json!({
         "type": "object",
@@ -469,7 +483,9 @@ async fn dream(rt: Arc<Runtime>, mem: Arc<arh_memory::MemoryEngine>, user: Strin
                 if let Ok(hits) = mem.search("local", old, 1, false).await {
                     if let Some(h) = hits.first() {
                         if h.score > 0.5 {
-                            let _ = mem.update_fact("local", &h.node.id, text, arh_memory::AddOpts { importance: Some(importance), ..Default::default() }).await;
+                            if mem.update_fact("local", &h.node.id, text, arh_memory::AddOpts { importance: Some(importance), ..Default::default() }).await.is_ok() {
+                                updated.push(json!({"text": text, "was": h.node.text}));
+                            }
                             continue;
                         }
                     }
@@ -477,6 +493,7 @@ async fn dream(rt: Arc<Runtime>, mem: Arc<arh_memory::MemoryEngine>, user: Strin
             }
         }
         if let Ok(node) = mem.add("local", kind, text, arh_memory::AddOpts { importance: Some(importance), ..Default::default() }).await {
+            learned.push(json!({"id": node.id, "kind": node.kind.as_str(), "text": text}));
             // link an extends edge to the most similar existing memory
             if let Ok(hits) = mem.search("local", text, 3, false).await {
                 for h in hits.iter().filter(|h| h.node.id != node.id && h.score > 0.6).take(1) {
@@ -486,6 +503,117 @@ async fn dream(rt: Arc<Runtime>, mem: Arc<arh_memory::MemoryEngine>, user: Strin
         }
     }
     let _ = mem.rebuild_profile("local");
+    if let Some((app, chat_id)) = notify {
+        if !learned.is_empty() || !updated.is_empty() {
+            let _ = app.emit_to("main", "chat://context", json!({"chat_id": chat_id, "kind": "memory", "learned": learned, "updated": updated}));
+        }
+    }
+}
+
+/// http(s) links the user pasted into a message (shown under Context → Links).
+fn links_in(text: &str) -> Vec<String> {
+    let mut v: Vec<String> = text.split_whitespace()
+        .filter(|w| w.starts_with("http://") || w.starts_with("https://"))
+        .map(|w| w.trim_end_matches(|c: char| matches!(c, ')' | ']' | '>' | ',' | '.' | ';' | '"' | '\'')).to_string())
+        .collect();
+    v.dedup();
+    v.truncate(20);
+    v
+}
+
+// ---------------------------------------------------------------- built-in browser (child webview in the side panel)
+
+const BROWSER: &str = "arh-browser";
+
+/// Turn what the user typed into a safe http(s) URL: full URL, bare domain, or a search.
+fn browser_url(raw: &str) -> Result<tauri::Url, String> {
+    let t = raw.trim();
+    if t.is_empty() { return Err("type an address or a search".into()); }
+    let s = if t.contains("://") {
+        t.to_string()
+    } else if t.contains('.') && !t.contains(char::is_whitespace) {
+        format!("https://{t}")
+    } else {
+        let q: String = t.bytes().map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b' ' => "+".into(),
+            _ => format!("%{b:02X}"),
+        }).collect();
+        format!("https://duckduckgo.com/?q={q}")
+    };
+    let u = tauri::Url::parse(&s).map_err(|e| format!("not a valid address: {e}"))?;
+    if !matches!(u.scheme(), "http" | "https") { return Err("only http and https pages can be opened".into()); }
+    Ok(u)
+}
+
+fn sane(v: f64, min: f64) -> f64 { if v.is_finite() { v.max(min) } else { min } }
+
+#[tauri::command]
+async fn browser_open(app: tauri::AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -> Result<Value, String> {
+    let u = browser_url(&url)?;
+    let pos = tauri::LogicalPosition::new(sane(x, 0.0), sane(y, 0.0));
+    let size = tauri::LogicalSize::new(sane(w, 1.0), sane(h, 1.0));
+    if let Some(wv) = app.get_webview(BROWSER) {
+        wv.navigate(u.clone()).map_err(err)?;
+        wv.set_position(pos).map_err(err)?;
+        wv.set_size(size).map_err(err)?;
+        wv.show().map_err(err)?;
+        return Ok(json!({"url": u.as_str()}));
+    }
+    let win = app.get_window("main").ok_or("main window missing")?;
+    let nav = app.clone();
+    let load = app.clone();
+    let builder = tauri::webview::WebviewBuilder::new(BROWSER, tauri::WebviewUrl::External(u.clone()))
+        .on_navigation(move |u| {
+            let ok = matches!(u.scheme(), "http" | "https" | "about" | "blob" | "data");
+            if ok && matches!(u.scheme(), "http" | "https") {
+                let _ = nav.emit_to("main", "browser://nav", json!({"url": u.as_str()}));
+            }
+            ok
+        })
+        .on_page_load(move |_wv, p| {
+            let done = matches!(p.event(), tauri::webview::PageLoadEvent::Finished);
+            let _ = load.emit_to("main", "browser://load", json!({"url": p.url().as_str(), "done": done}));
+        });
+    win.add_child(builder, pos, size).map_err(err)?;
+    Ok(json!({"url": u.as_str()}))
+}
+
+/// Keep the browser glued to its slot in the side panel; hide it when the slot is not visible.
+#[tauri::command]
+async fn browser_bounds(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Result<Value, String> {
+    let Some(wv) = app.get_webview(BROWSER) else { return Ok(json!({"open": false})) };
+    if visible && w >= 2.0 && h >= 2.0 {
+        wv.set_position(tauri::LogicalPosition::new(sane(x, 0.0), sane(y, 0.0))).map_err(err)?;
+        wv.set_size(tauri::LogicalSize::new(sane(w, 1.0), sane(h, 1.0))).map_err(err)?;
+        wv.show().map_err(err)?;
+    } else {
+        wv.hide().map_err(err)?;
+    }
+    Ok(json!({"open": true}))
+}
+
+/// back | forward | reload | url | close | external (open the current page in the system browser)
+#[tauri::command]
+async fn browser_cmd(app: tauri::AppHandle, cmd: String) -> Result<Value, String> {
+    let Some(wv) = app.get_webview(BROWSER) else { return Ok(json!({"open": false})) };
+    match cmd.as_str() {
+        "back" => wv.eval("history.back()").map_err(err)?,
+        "forward" => wv.eval("history.forward()").map_err(err)?,
+        "reload" => wv.reload().map_err(err)?,
+        "close" => { wv.close().map_err(err)?; return Ok(json!({"open": false})); }
+        "external" => {
+            let u = wv.url().map_err(err)?;
+            if matches!(u.scheme(), "http" | "https") {
+                #[cfg(windows)]
+                { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", u.as_str()]).creation_flags(0x08000000).spawn(); }
+            }
+        }
+        "url" => {}
+        _ => return Err(format!("unknown browser command: {cmd}")),
+    }
+    let url = wv.url().map(|u| u.to_string()).unwrap_or_default();
+    Ok(json!({"open": true, "url": url}))
 }
 
 // ---------------------------------------------------------------- memory engine (arh-memory)
@@ -603,6 +731,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             submit_job, list_jobs, job_view, cancel_job, reply_job,
             list_approvals, decide_approval, list_memory, search_memory, save_memory,
             list_tools, usage, traces, audit, read_artifact, chat_stream,
+            browser_open, browser_bounds, browser_cmd,
             mem_add, mem_search, mem_list, mem_profile, mem_rebuild_profile, mem_relate, mem_update, mem_reinforce, mem_forget, mem_decay
         ])
         .build(tauri::generate_context!())?

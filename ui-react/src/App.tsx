@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api, on } from './api';
 import { md } from './md';
+import RightPanel from './RightPanel';
 
 // Lightweight inline SVG icon wrapper to avoid external React forwardRef version conflicts
 const createIcon = (paths) => ({ className = "w-4 h-4", ...props }) => (
@@ -406,129 +407,29 @@ export default function App() {
   const [selectedEffort, setSelectedEffort] = useState('Medium');
   const [approvalMode, setApprovalMode] = useState('Auto');
   const [openControlMenu, setOpenControlMenu] = useState(null);
-  const [activeChatThreadId, setActiveChatThreadId] = useState('chat-agentic');
-  const [expandedThinkingIds, setExpandedThinkingIds] = useState({ 'msg-agent-1': true });
+  // Real chat threads, persisted locally (no demo content).
+  const [chatThreads, setChatThreads] = useState(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem('arh.threads.v3') || '[]');
+      return Array.isArray(v) ? v.map((t) => ({ ...t, messages: (t.messages || []).map((m) => ({ ...m, streaming: false })) })) : [];
+    } catch { return []; }
+  });
+  const [activeChatThreadId, setActiveChatThreadId] = useState(() => {
+    try { return localStorage.getItem('arh.thread.active') || null; } catch { return null; }
+  });
+  const [expandedThinkingIds, setExpandedThinkingIds] = useState({});
+  React.useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem('arh.threads.v3', JSON.stringify(chatThreads.slice(0, 100)));
+        localStorage.setItem('arh.thread.active', activeChatThreadId || '');
+      } catch { /* storage full: keep working in memory */ }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [chatThreads, activeChatThreadId]);
 
-  const defaultThinkingTrace = {
-    durationLabel: '4m thinking',
-    summaryLabel: 'Ran 2 commands, read a file, edited a file, used 10 tools',
-    steps: [
-      { kind: 'goal', text: 'Create Goal  Inspect and understand the latest commit in the private Musaid repository, then record a concise report' },
-      { kind: 'progress', text: 'Progress updated — 0/4 · Identify the latest commit and changed files' },
-      { kind: 'tool', text: 'Composio  COMPOSIO SEARCH TOOLS' },
-      { kind: 'tool', text: 'Composio  COMPOSIO MULTI EXECUTE TOOL' },
-      { kind: 'tool', text: 'Composio  COMPOSIO REMOTE WORKBENCH' },
-      { kind: 'progress', text: 'Progress updated — 1/4 · Inspect the commit diff and relevant repository context' },
-      { kind: 'tool', text: 'Composio  COMPOSIO MULTI EXECUTE TOOL' },
-      { kind: 'cmd', text: "$ python - <<'PY'" },
-      { kind: 'cmd', text: "$ printf '\\n=== Changed/control excerpts ===\\n'" },
-      { kind: 'file', text: 'Read  MEMORY.md' },
-      { kind: 'tool', text: 'Memory Search  Musaid repository latest commit Zoho Musaid Admin Supabase' },
-      { kind: 'file', text: 'Read  MEMORY.md' },
-    ]
-  };
-
-  const [chatThreads, setChatThreads] = useState([
-    {
-      id: 'chat-agentic',
-      title: 'Inspect latest Musaid repo commit',
-      subtitle: 'Agentic Task · 10 tools',
-      updated: '12:18 PM',
-      messages: [
-        {
-          id: 'msg-user-1',
-          sender: 'user',
-          text: 'Inspect the latest commit in the private Musaid repository, cross-check Zoho & Supabase changes in MEMORY.md, and update the harness summary.',
-          sentAt: '12:14 PM',
-          inputTokens: '418 input tokens'
-        },
-        {
-          id: 'msg-agent-1',
-          sender: 'ai',
-          sentAt: '12:18 PM',
-          modelUsed: 'Opus 5.5',
-          outputTokens: '1,284 output tokens',
-          thinking: defaultThinkingTrace,
-          intro: 'I inspected the latest commit on `main` in the private Musaid repository and reconciled the changes against `MEMORY.md`:',
-          sections: [
-            {
-              title: '1. Commit & Repository Diff Summary',
-              bullets: [
-                'Updated Zoho CRM webhook sync and Supabase RLS policies for workspace session tokens',
-                'Verified OTel span instrumentation across Composio multi-tool execution'
-              ]
-            },
-            {
-              title: '2. Harness Memory Synced',
-              bullets: [
-                'Appended commit hash and Supabase schema notes into MEMORY.md for future runs'
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'chat-dubai',
-      title: 'Dubai ATS Job Search Plan',
-      subtitle: 'Career Strategy',
-      updated: 'Yesterday',
-      messages: [
-        {
-          id: 1,
-          sender: 'user',
-          text: 'Create a step-by-step plan to get a job in Dubai with ATS optimized resume.',
-          sentAt: '10:05 AM',
-          inputTokens: '294 input tokens'
-        },
-        {
-          id: 2,
-          sender: 'ai',
-          sentAt: '10:07 AM',
-          modelUsed: 'Claude 3.5 Sonnet',
-          outputTokens: '864 output tokens',
-          thinking: {
-            durationLabel: '1m 42s thinking',
-            summaryLabel: 'Ran 1 command, read a file, edited a file, used 4 tools',
-            steps: [
-              { kind: 'goal', text: 'Create Goal  Build an ATS-optimized UAE job search roadmap for Dubai tech roles' },
-              { kind: 'file', text: 'Read  user.md' },
-              { kind: 'tool', text: 'Composio  LINKEDIN JOBS SEARCH DUBAI' },
-              { kind: 'progress', text: 'Progress updated — 4/4 · Synthesized 3-step Dubai execution plan' },
-            ]
-          },
-          intro: "Here's your personalized job search plan for Dubai:",
-          sections: [
-            {
-              title: '1. Optimize Your Resume (ATS Ready)',
-              bullets: [
-                'Use relevant keywords for Dubai roles',
-                'Keep it concise (1-2 pages)'
-              ]
-            },
-            {
-              title: '2. Build a Strong LinkedIn Profile',
-              bullets: [
-                'Highlight UAE experience & skills',
-                'Connect with recruiters in Dubai'
-              ]
-            },
-            {
-              title: '3. Apply Strategically',
-              bullets: [
-                'Target top companies (Keeta, Talabat, Careem)',
-                'Use LinkedIn filters: Dubai + Last 24 Hours'
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  ]);
-
-  const activeChatThread =
-    chatThreads.find((t) => t.id === activeChatThreadId) || chatThreads[0];
-  const chatMessages = activeChatThread.messages;
+  const activeChatThread = chatThreads.find((t) => t.id === activeChatThreadId) || null;
+  const chatMessages = activeChatThread?.messages || [];
 
   // Projects states
   const [projectFilter, setProjectFilter] = useState('All');
@@ -580,19 +481,20 @@ export default function App() {
   ]);
 
   // Right Sidebar (Built-in Browser & Context) states
-  const [browserUrl, setBrowserUrl] = useState('https://www.linkedin.com/');
-  const [linkedInSignedIn, setLinkedInSignedIn] = useState(false);
   const [rightPanelTab, setRightPanelTab] = useState('Work');
   const [accordionOpen, setAccordionOpen] = useState({
     context: false,
     local: false,
     outputs: false
   });
-  const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(true);
+  const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(() => { try { return localStorage.getItem('arh.panel.open') !== '0'; } catch { return true; } });
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   // UX refinements: collapsible nav + horizontally resizable right panel
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [rightPanelWidth, setRightPanelWidth] = useState(340);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => { try { return localStorage.getItem('arh.nav.collapsed') === '1'; } catch { return false; } });
+  const [rightPanelWidth, setRightPanelWidth] = useState(() => { try { return Math.max(300, Number(localStorage.getItem('arh.panel.width')) || 380); } catch { return 380; } });
+  React.useEffect(() => { try { localStorage.setItem('arh.nav.collapsed', isSidebarCollapsed ? '1' : '0'); } catch {} }, [isSidebarCollapsed]);
+  React.useEffect(() => { try { localStorage.setItem('arh.panel.width', String(rightPanelWidth)); } catch {} }, [rightPanelWidth]);
+  React.useEffect(() => { try { localStorage.setItem('arh.panel.open', isRightSidebarOpen ? '1' : '0'); } catch {} }, [isRightSidebarOpen]);
   const resizingRef = React.useRef(false);
   // Real backend data for the right panel / session context
   const [realJobs, setRealJobs] = useState([]);
@@ -618,6 +520,12 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsSearchOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setIsSidebarCollapsed((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '.') {
+        e.preventDefault();
+        setIsRightSidebarOpen((v) => !v);
       } else if (e.key === 'Escape') {
         setIsSearchOpen(false);
         setIsNotificationsOpen(false);
@@ -640,6 +548,41 @@ export default function App() {
     }));
     unsubs.push(on('chat://delta', ({ chat_id, text }) => patchLastAi(chat_id, (m) => ({ ...m, realText: (m.realText || '') + text, streaming: true }))));
     unsubs.push(on('chat://done', ({ chat_id, model, usage }) => patchLastAi(chat_id, (m) => ({ ...m, streaming: false, modelUsed: model, outputTokens: `${usage?.input_tokens ?? 0} in / ${usage?.output_tokens ?? 0} out tokens` }))));
+    unsubs.push(on('chat://context', (c) => setChatThreads((prev) => prev.map((th) => {
+      if (th.id !== c.chat_id) return th;
+      const ctx = { ...(th.context || {}) };
+      const add = (key, items, keyOf = (x) => x) => {
+        const cur = ctx[key] || []; const seen = new Set(cur.map(keyOf));
+        ctx[key] = [...cur, ...(items || []).filter((x) => !seen.has(keyOf(x)))].slice(-60);
+      };
+      if (c.kind === 'turn') {
+        add('memoryUsed', c.memory_used, (m) => m.id);
+        add('links', c.links);
+        if (c.profile_used) ctx.profileUsed = true;
+        ctx.turn = { effort: c.effort };
+      } else if (c.kind === 'memory') {
+        add('learned', c.learned, (m) => m.text);
+        add('updated', c.updated, (m) => m.text);
+      } else if (c.kind === 'reasoning') {
+        ctx.turn = { ...(ctx.turn || {}), verified: c.verified, changed: c.changed, checks: c.checks };
+      }
+      return { ...th, context: ctx };
+    }))));
+    // Agent-task activity feeds the Context ledger of the chat that started the task.
+    unsubs.push(on('osar://event', (e) => {
+      if (e?.kind !== 'agent.step' || !e.job_id || !e.data?.tool) return;
+      const tool = String(e.data.tool); const args = e.data.args || {};
+      setChatThreads((prev) => prev.map((th) => {
+        if (!(th.jobIds || []).includes(e.job_id)) return th;
+        const ctx = { ...(th.context || {}) };
+        const push = (key, v) => { if (v && !(ctx[key] || []).includes(v)) ctx[key] = [...(ctx[key] || []), v].slice(-60); };
+        if (tool === 'web.fetch' || tool === 'web.search') push('sites', args.url || args.query);
+        else if (tool.startsWith('mcp:')) push('connectors', tool.slice(4).split('/')[0]);
+        else if (tool === 'design.ref') push('skills', 'OpenDesign: ' + String(args.path || '').split('/').slice(0, 2).join('/'));
+        if (!tool.startsWith('mcp:')) push('skills', tool);
+        return { ...th, context: ctx };
+      }));
+    }));
     unsubs.push(on('chat://error', ({ chat_id, error }) => patchLastAi(chat_id, (m) => ({ ...m, streaming: false, realText: (m.realText || '') + `\n\n*Error: ${error}*` }))));
     api.providers().then((v) => {
       setLlmProviders(v.providers.map((p) => ({
@@ -670,14 +613,16 @@ export default function App() {
     };
     load();
     const t = setInterval(load, 15000);
-    return () => clearInterval(t);
+    let soon = null;
+    const un = on('osar://job', () => { clearTimeout(soon); soon = setTimeout(load, 600); });
+    return () => { clearInterval(t); clearTimeout(soon); un.then((f) => f()); };
   }, []);
 
   // Horizontal resize of the right panel via mouse drag
   React.useEffect(() => {
     const onMove = (e) => {
       if (!resizingRef.current) return;
-      setRightPanelWidth(Math.min(640, Math.max(260, window.innerWidth - e.clientX)));
+      setRightPanelWidth(Math.min(Math.round(window.innerWidth * 0.7), Math.max(300, window.innerWidth - e.clientX)));
     };
     const onUp = () => { resizingRef.current = false; document.body.style.cursor = ''; document.body.style.userSelect = ''; };
     window.addEventListener('mousemove', onMove);
@@ -701,38 +646,26 @@ export default function App() {
     }
   };
 
-  // Handle Prompt submission from Home -> opens AI Assistant Chat
-  const handleHomeGenerate = (customPrompt) => {
-    const query = (customPrompt ?? promptInput).trim();
+  // One send path for Home, the chat view and the side panel. Creates a chat when none is open.
+  const sendToChat = (text, threadId = activeChatThreadId, forceNew = false) => {
+    const query = String(text || '').trim();
     if (!query) return;
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const newAgentId = `msg-ai-${Date.now() + 1}`;
-    const userMsg = { id: Date.now(), sender: 'user', text: query, sentAt: nowTime, inputTokens: '' };
-    const aiReply = { id: newAgentId, sender: 'ai', sentAt: nowTime, modelUsed: selectedModel, outputTokens: '', realText: '', streaming: true, thinking: null, intro: '', sections: [] };
-    setChatThreads((prev) => prev.map((th) => th.id === activeChatThreadId ? { ...th, updated: nowTime, messages: [...th.messages, userMsg, aiReply] } : th));
-    setPromptInput('');
-    navigateTo('ai-chat');
-    api.chatStream(activeChatThreadId, [{ role: 'user', content: query }], undefined, undefined, selectedEffort).catch(() => {});
-  };
-
-  // Handle Chat message send inside AI Assistant — wired to the real ARH streaming backend
-  const handleSendChat = (e) => {
-    e?.preventDefault();
-    if (!chatInput.trim()) return;
-    const query = chatInput.trim();
-    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const newAgentId = `msg-ai-${Date.now() + 1}`;
-    const userMsg = { id: Date.now(), sender: 'user', text: query, sentAt: nowTime, inputTokens: '' };
-    const aiReply = { id: newAgentId, sender: 'ai', sentAt: nowTime, modelUsed: selectedModel, outputTokens: '', realText: '', streaming: true, thinking: null, intro: '', sections: [] };
-    const history = (activeChatThread?.messages || [])
+    const existing = !forceNew && chatThreads.find((t) => t.id === threadId);
+    const id = existing ? existing.id : 'chat-' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+    const userMsg = { id: 'u-' + Date.now(), sender: 'user', text: query, sentAt: nowTime };
+    const aiReply = { id: 'a-' + (Date.now() + 1), sender: 'ai', sentAt: nowTime, modelUsed: '', outputTokens: '', realText: '', streaming: true };
+    const history = (existing ? existing.messages : [])
       .filter((m) => m.sender === 'user' || (m.sender === 'ai' && m.realText))
       .map((m) => ({ role: m.sender === 'user' ? 'user' : 'assistant', content: m.sender === 'user' ? m.text : m.realText }));
     history.push({ role: 'user', content: query });
-    setChatThreads((prev) => prev.map((th) => th.id === activeChatThreadId ? { ...th, updated: nowTime, messages: [...th.messages, userMsg, aiReply] } : th));
-    setChatInput('');
-    api.chatStream(activeChatThreadId, history, undefined, undefined, selectedEffort).catch((err) => {
+    setChatThreads((prev) => existing
+      ? prev.map((th) => th.id === id ? { ...th, updated: nowTime, messages: [...th.messages, userMsg, aiReply] } : th)
+      : [{ id, title: query.length > 48 ? query.slice(0, 47) + '…' : query, subtitle: 'Chat', updated: nowTime, messages: [userMsg, aiReply], context: {}, jobIds: [] }, ...prev]);
+    setActiveChatThreadId(id);
+    api.chatStream(id, history, undefined, undefined, selectedEffort).catch((err) => {
       setChatThreads((prev) => prev.map((th) => {
-        if (th.id !== activeChatThreadId) return th;
+        if (th.id !== id) return th;
         const msgs = [...th.messages];
         const m = msgs[msgs.length - 1];
         if (m && m.sender === 'ai') msgs[msgs.length - 1] = { ...m, streaming: false, realText: (m.realText || '') + `\n\n*Error: ${err}*` };
@@ -740,6 +673,24 @@ export default function App() {
       }));
     });
   };
+
+  // Home prompt starts a fresh chat and opens it
+  const handleHomeGenerate = (customPrompt) => {
+    const query = (customPrompt ?? promptInput).trim();
+    if (!query) return;
+    setPromptInput('');
+    sendToChat(query, null, true);
+    navigateTo('ai-chat');
+  };
+
+  const handleSendChat = (e) => {
+    e?.preventDefault();
+    if (!chatInput.trim()) return;
+    sendToChat(chatInput);
+    setChatInput('');
+  };
+
+  const newChat = () => { setActiveChatThreadId(null); navigateTo('home'); };
 
   // Cycle Task Status on Click
   const cycleTaskStatus = (taskId) => {
@@ -1012,17 +963,7 @@ export default function App() {
     { id: 'plugins', label: 'Plugins', icon: Puzzle },
   ];
 
-  // Quick Showcase Switcher Pill
-  const showcaseViews = [
-    { id: 'home', label: 'Home' },
-    { id: 'projects', label: 'Projects' },
-    { id: 'artifacts', label: 'Artifacts' },
-    { id: 'scheduled', label: 'Scheduled' },
-    { id: 'plugins', label: 'Plugins' },
-    { id: 'space-detail', label: 'Spaces' },
-    { id: 'tasks', label: 'Tasks' },
-    { id: 'sheets', label: 'Sheets' },
-  ];
+
 
   const currentSpace =
     personalSpaces.find((s) => s.id === activeSpaceId) || personalSpaces[0];
@@ -1182,7 +1123,7 @@ export default function App() {
     : [];
 
   return (
-    <div className="min-h-screen w-full bg-[#EEF0F8] text-slate-800 font-sans flex flex-col overflow-x-hidden select-none">
+    <div className="h-screen w-full bg-[#EEF0F8] text-slate-800 font-sans flex flex-col overflow-hidden select-none">
       {/* ==================== USER PROFILE EDIT MODAL ==================== */}
       {isProfileModalOpen && (
         <div
@@ -1460,46 +1401,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Interactive Showcase View Switcher Bar */}
-      <div className="bg-white/85 backdrop-blur-md border-b border-indigo-100/80 px-3 py-1.5 flex items-center justify-between gap-2 z-30">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
-            className="lg:hidden p-1.5 rounded-lg hover:bg-indigo-50 text-slate-600"
-            aria-label="Toggle Menu"
-          >
-            <LayoutGrid className="w-4 h-4" />
-          </button>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#635BFF] bg-indigo-50 border border-indigo-100 px-2.5 py-0.5 rounded-full">
-            Musaid AI · Your Coworker at your desk
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-          {showcaseViews.map((sv) => (
-            <button
-              key={sv.id}
-              onClick={() => navigateTo(sv.id)}
-              className={`px-2.5 py-1 rounded-xl text-xs font-medium whitespace-nowrap transition-all ${
-                activeView === sv.id
-                  ? 'bg-gradient-to-r from-[#7C69EF] to-[#635BFF] text-white shadow-sm shadow-indigo-500/20'
-                  : 'text-slate-600 hover:bg-indigo-50/60 hover:text-[#635BFF]'
-              }`}
-            >
-              {sv.label}
-            </button>
-          ))}
-        </div>
-
-        <button
-          onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)}
-          className="hidden md:flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#635BFF] px-2.5 py-1 rounded-xl hover:bg-indigo-50/60 transition"
-        >
-          <Globe className="w-3.5 h-3.5" />
-          <span>{isRightSidebarOpen ? 'Hide Browser' : 'Show Browser'}</span>
-        </button>
-      </div>
-
       {/* Main 3-Pane Application Shell */}
       <div className="flex-1 flex relative overflow-hidden">
         {/* Mobile Backdrop */}
@@ -1512,7 +1413,7 @@ export default function App() {
 
         {/* ==================== LEFT SIDEBAR ==================== */}
         <aside
-          className={`fixed lg:static inset-y-0 left-0 z-40 ${isSidebarCollapsed ? 'w-14' : 'w-56'} bg-[#F8F9FC] border-r border-indigo-100/80 flex flex-col justify-between p-3 transition-all duration-200 ${
+          className={`fixed lg:static inset-y-0 left-0 z-40 ${isSidebarCollapsed ? 'w-14' : 'w-56'} bg-[#F8F9FC] border-r border-indigo-100/80 flex flex-col justify-between p-3 overflow-y-auto shrink-0 transition-all duration-200 ${
             isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
           }`}
         >
@@ -1539,12 +1440,23 @@ export default function App() {
                 <button
                   onClick={() => setIsSidebarCollapsed(true)}
                   className="p-1 text-slate-400 hover:text-[#635BFF] rounded-md"
-                  title="Collapse navigation"
+                  title="Collapse navigation (Ctrl+B)"
+                  aria-label="Collapse navigation"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
               )}
             </div>
+            {isSidebarCollapsed && (
+              <button
+                onClick={() => setIsSidebarCollapsed(false)}
+                className="w-full flex items-center justify-center py-2 mb-2 rounded-xl text-slate-500 hover:text-[#635BFF] hover:bg-indigo-50/70"
+                title="Expand navigation (Ctrl+B)"
+                aria-label="Expand navigation"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
 
             {/* Primary Navigation */}
             <nav className="space-y-1">
@@ -1723,11 +1635,10 @@ export default function App() {
             <div className={`mt-4 pt-3 border-t border-indigo-100/70 ${isSidebarCollapsed ? 'hidden' : ''}`}>
               <div className="px-2.5 flex items-center justify-between text-[11px] font-semibold text-slate-400 mb-1.5">
                 <span>Recent Chats</span>
-                <span className="text-[9px] font-bold bg-indigo-50 text-[#635BFF] border border-indigo-100 px-1.5 py-0.5 rounded-full">
-                  Agentic
-                </span>
+                <button onClick={newChat} className="text-[10px] font-bold text-[#635BFF] hover:underline" title="Start a new chat">+ New</button>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 max-h-72 overflow-y-auto">
+                {chatThreads.length === 0 && <p className="px-2.5 text-[11px] text-slate-400">No chats yet.</p>}
                 {chatThreads.map((thread) => {
                   const isThreadActive =
                     activeView === 'ai-chat' && activeChatThreadId === thread.id;
@@ -1754,7 +1665,7 @@ export default function App() {
                           {thread.title}
                         </p>
                         <p className="text-[10px] text-slate-400 truncate">
-                          {thread.subtitle} · {thread.updated}
+                          {thread.updated}
                         </p>
                       </div>
                     </button>
@@ -1767,6 +1678,15 @@ export default function App() {
           {/* Bottom Settings & User Profile */}
           <div className="pt-3 border-t border-indigo-100/70 space-y-1.5">
             <button
+              onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)}
+              className="hidden md:flex w-full items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium text-slate-600 hover:bg-indigo-50/70 hover:text-[#635BFF] transition"
+              title={(isRightSidebarOpen ? 'Hide' : 'Show') + ' side panel (Ctrl+.)'}
+              aria-label={(isRightSidebarOpen ? 'Hide' : 'Show') + ' side panel'}
+            >
+              <Globe className="w-4 h-4 text-slate-500" />
+              {!isSidebarCollapsed && <span>{isRightSidebarOpen ? 'Hide side panel' : 'Show side panel'}</span>}
+            </button>
+            <button
               onClick={() => navigateTo('settings')}
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium transition ${
                 activeView === 'settings'
@@ -1775,7 +1695,7 @@ export default function App() {
               }`}
             >
               <Settings className={`w-4 h-4 ${activeView === 'settings' ? 'text-white' : 'text-slate-500'}`} />
-              <span>Settings</span>
+              {!isSidebarCollapsed && <span>Settings</span>}
             </button>
 
             <div
@@ -3828,21 +3748,24 @@ export default function App() {
                   <Sparkles className="w-4 h-4 text-[#635BFF]" />
                   <div>
                     <h1 className="text-base font-bold text-slate-900 leading-tight">
-                      {activeChatThread.title}
+                      {activeChatThread?.title || 'New chat'}
                     </h1>
-                    <p className="text-[11px] text-slate-500">{activeChatThread.subtitle}</p>
+                    <p className="text-[11px] text-slate-500">{chatMessages.filter((m) => m.sender === 'user').length} messages</p>
                   </div>
                 </div>
                 <button
-                  onClick={() => navigateTo('tasks')}
+                  onClick={newChat}
                   className="text-xs font-semibold text-[#635BFF] bg-white/90 hover:bg-white border border-indigo-100 px-3 py-1.5 rounded-xl shadow-2xs transition"
                 >
-                  Export Plan to Tasks →
+                  New chat
                 </button>
               </div>
 
               {/* Chat Thread */}
               <div className="flex-1 overflow-y-auto py-5 space-y-5 max-w-3xl w-full mx-auto">
+                {chatMessages.length === 0 && (
+                  <p className="text-center text-xs text-slate-400 pt-10">Start the conversation below.</p>
+                )}
                 {chatMessages.map((msg) =>
                   msg.sender === 'user' ? (
                     <div key={msg.id} className="flex flex-col items-end">
@@ -3850,11 +3773,7 @@ export default function App() {
                         {msg.text}
                       </div>
                       <div className="flex items-center gap-2 mt-1 px-1 text-[10px] font-medium text-slate-400">
-                        <span>{msg.sentAt || '12:14 PM'}</span>
-                        <span>·</span>
-                        <span className="font-mono text-slate-500">
-                          {msg.inputTokens || '312 input tokens'}
-                        </span>
+                        <span>{msg.sentAt}</span>
                       </div>
                     </div>
                   ) : (
@@ -3940,16 +3859,19 @@ export default function App() {
                         )}
 
                         <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-indigo-50 text-[10px] font-medium text-slate-400">
-                          <span>{msg.sentAt || '12:18 PM'}</span>
-                          <span>·</span>
-                          <span className="inline-flex items-center gap-1 text-[#635BFF] font-semibold">
-                            <Sparkles className="w-2.5 h-2.5" />
-                            <span>{msg.modelUsed || selectedModel}</span>
-                          </span>
-                          <span>·</span>
-                          <span className="font-mono text-slate-500">
-                            {msg.outputTokens || '940 output tokens'}
-                          </span>
+                          <span>{msg.sentAt}</span>
+                          {msg.modelUsed && (<>
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-1 text-[#635BFF] font-semibold">
+                              <Sparkles className="w-2.5 h-2.5" />
+                              <span>{msg.modelUsed}</span>
+                            </span>
+                          </>)}
+                          {msg.outputTokens && (<>
+                            <span>·</span>
+                            <span className="font-mono text-slate-500">{msg.outputTokens}</span>
+                          </>)}
+                          {msg.streaming && <span className="text-[#635BFF]">writing…</span>}
                         </div>
                       </div>
                     </div>
@@ -4389,173 +4311,30 @@ export default function App() {
           )}
         </main>
 
-        {/* ==================== RIGHT BUILT-IN BROWSER & ARTIFACTS PANE ==================== */}
+        {/* ==================== RIGHT SIDE PANEL: browser / viewer + session ==================== */}
         {isRightSidebarOpen && (
           <>
           <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Drag to resize side panel"
             onMouseDown={(e) => { resizingRef.current = true; document.body.style.cursor = 'col-resize'; document.body.style.userSelect = 'none'; e.preventDefault(); }}
-            className="hidden md:block w-1.5 cursor-col-resize hover:bg-indigo-200/70 active:bg-indigo-300/80 transition-colors shrink-0"
-            title="Drag to resize panel"
+            onDoubleClick={() => setRightPanelWidth(380)}
+            className="hidden md:flex w-2 cursor-col-resize items-center justify-center group bg-white/60 hover:bg-indigo-100/70 active:bg-indigo-200/80 transition-colors shrink-0 border-l border-indigo-100/80"
+            title="Drag to resize panel · double-click to reset"
+          >
+            <span className="h-8 w-0.5 rounded-full bg-indigo-200 group-hover:bg-[#635BFF]" />
+          </div>
+          <RightPanel
+            width={rightPanelWidth}
+            onClose={() => setIsRightSidebarOpen(false)}
+            thread={activeChatThread}
+            jobs={realJobs}
+            artifacts={realArtifacts}
+            tools={realTools}
+            memStats={realMemStats}
+            overlayOpen={isSearchOpen || isProfileModalOpen || isNotificationsOpen || isAddPluginModalOpen || isNewProjectModalOpen}
           />
-          <aside style={{ width: rightPanelWidth }} className="hidden md:flex bg-[#F8F9FC] border-l border-indigo-100/80 flex-col justify-between p-3.5 overflow-y-auto shrink-0">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                  <Globe className="w-4 h-4 text-[#635BFF]" />
-                  <span>Built-in Browser</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-slate-400">
-                  <button
-                    onClick={() => setLinkedInSignedIn(!linkedInSignedIn)}
-                    className="p-1 hover:text-[#635BFF] rounded"
-                    title="Open in External Window"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => setIsRightSidebarOpen(false)}
-                    className="p-1 hover:text-[#635BFF] rounded"
-                    title="Close Browser"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* URL Bar */}
-              <div className="flex items-center justify-between bg-white border border-indigo-100/90 rounded-full px-3 py-1.5 text-[11px] text-slate-600 shadow-2xs">
-                <div className="flex items-center gap-1.5 truncate">
-                  <Globe className="w-3 h-3 text-[#635BFF] shrink-0" />
-                  <input
-                    type="text"
-                    value={browserUrl}
-                    onChange={(e) => setBrowserUrl(e.target.value)}
-                    className="bg-transparent focus:outline-none text-slate-700 w-full truncate"
-                  />
-                </div>
-                <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
-              </div>
-
-              {/* Embedded LinkedIn Web Viewport */}
-              <div className="bg-white rounded-2xl border border-indigo-100/80 p-5 text-center shadow-2xs">
-                <div className="w-9 h-9 rounded-lg bg-[#0A66C2] text-white font-extrabold text-lg flex items-center justify-center mx-auto mb-3 shadow-xs">
-                  in
-                </div>
-
-                {!linkedInSignedIn ? (
-                  <>
-                    <h4 className="text-sm font-bold text-slate-900">Welcome back</h4>
-                    <p className="text-[11px] text-slate-500 mt-0.5 mb-4">
-                      Sign in to your LinkedIn account
-                    </p>
-                    <button
-                      onClick={() => setLinkedInSignedIn(true)}
-                      className="w-full bg-[#0A66C2] hover:bg-[#004182] text-white text-xs font-semibold py-2 rounded-full transition cursor-pointer shadow-xs"
-                    >
-                      Sign in
-                    </button>
-                    <p className="text-[10px] text-slate-400 mt-2.5">or</p>
-                  </>
-                ) : (
-                  <div className="space-y-2.5">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full">
-                      <CheckCircle2 className="w-3 h-3" /> Connected as {userProfile.name}
-                    </span>
-                    <p className="text-xs font-semibold text-slate-800">
-                      14 New Dubai Data & AI Roles Found
-                    </p>
-                    <button
-                      onClick={() => navigateTo('sheets')}
-                      className="w-full bg-indigo-50 hover:bg-indigo-100 text-[#635BFF] text-xs font-semibold py-1.5 rounded-xl transition cursor-pointer"
-                    >
-                      Sync Jobs to Sheets Tracker
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Sub-navigation Tabs */}
-              <div className="flex items-center justify-between border-b border-indigo-100/80 pt-1">
-                {[
-                  { id: 'Work', icon: Sparkles },
-                  { id: 'Agent', icon: Activity },
-                  { id: 'Context', icon: Layers }
-                ].map((tab) => {
-                  const Icon = tab.icon;
-                  const active = rightPanelTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      onClick={() => setRightPanelTab(tab.id)}
-                      className={`flex items-center gap-1.5 pb-2 px-2 text-xs font-semibold transition relative cursor-pointer ${
-                        active ? 'text-[#635BFF]' : 'text-slate-400 hover:text-slate-600'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{tab.id}</span>
-                      {active && (
-                        <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#635BFF] rounded-full" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Work surfaces: real artifacts + sheets/docs links */}
-              {rightPanelTab === 'Work' && (
-                <div className="space-y-2">
-                  <div className="flex gap-1.5">
-                    <button onClick={() => navigateTo('sheets')} className="flex-1 text-[10px] font-semibold bg-white border border-indigo-100 rounded-lg py-1.5 hover:border-indigo-300">Sheets</button>
-                    <button onClick={() => navigateTo('artifacts')} className="flex-1 text-[10px] font-semibold bg-white border border-indigo-100 rounded-lg py-1.5 hover:border-indigo-300">Docs</button>
-                    <button onClick={() => navigateTo('artifacts')} className="flex-1 text-[10px] font-semibold bg-white border border-indigo-100 rounded-lg py-1.5 hover:border-indigo-300">Artifacts</button>
-                  </div>
-                  {realArtifacts.length === 0 && <p className="text-[11px] text-slate-400 px-1">No artifacts yet — run a task to produce some.</p>}
-                  {realArtifacts.slice(0, 6).map((a, i) => (
-                    <div key={i} onClick={() => navigateTo('artifacts')} className="bg-white rounded-xl p-2.5 border border-indigo-100/80 flex items-center gap-2 hover:border-indigo-300 cursor-pointer">
-                      <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#FF2E93] to-[#635BFF] text-white flex items-center justify-center shrink-0"><Sparkles className="w-3.5 h-3.5" /></div>
-                      <div className="min-w-0"><p className="text-[11px] font-bold text-slate-800 truncate">{a.file}</p><p className="text-[9px] text-slate-400 truncate">{a.title}</p></div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Agent activity: real jobs, progress, goal & outputs */}
-              {rightPanelTab === 'Agent' && (
-                <div className="space-y-2">
-                  <button onClick={() => navigateTo('ai-chat')} className="w-full text-[10px] font-semibold bg-white border border-indigo-100 rounded-lg py-1.5 hover:border-indigo-300">View chat, goal & outputs →</button>
-                  {realJobs.length === 0 && <p className="text-[11px] text-slate-400 px-1">No agent runs yet.</p>}
-                  {realJobs.slice(0, 6).map((j) => (
-                    <div key={j.id} onClick={() => navigateTo('tasks')} className="bg-white rounded-xl p-2.5 border border-indigo-100/80 hover:border-indigo-300 cursor-pointer">
-                      <div className="flex items-center justify-between gap-2"><p className="text-[11px] font-bold text-slate-800 truncate">{j.title || j.request}</p><span className="text-[9px] font-bold uppercase text-[#635BFF] shrink-0">{j.status}</span></div>
-                      <p className="text-[9px] text-slate-400">QA loops: {j.qa_loops ?? 0}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Session context: memory, skills/tools, uploads, usage — real data */}
-              {rightPanelTab === 'Context' && (
-                <div className="space-y-2 text-[11px]">
-                  <div className="bg-white rounded-xl p-2.5 border border-indigo-100/80">
-                    <p className="font-bold text-slate-800 mb-1 flex items-center gap-1.5"><Layers className="w-3.5 h-3.5 text-[#635BFF]" /> Memory used / learned</p>
-                    {realMemStats ? <p className="text-slate-500">{realMemStats.facts} facts · {realMemStats.preferences} prefs · {realMemStats.episodes} episodes · {realMemStats.edges} relations</p> : <p className="text-slate-400">…</p>}
-                  </div>
-                  <div className="bg-white rounded-xl p-2.5 border border-indigo-100/80">
-                    <p className="font-bold text-slate-800 mb-1 flex items-center gap-1.5"><Puzzle className="w-3.5 h-3.5 text-[#635BFF]" /> Skills / tools used</p>
-                    <p className="text-slate-500 truncate">{realTools.map((t) => t.name).join(', ') || '…'}</p>
-                  </div>
-                  <div className="bg-white rounded-xl p-2.5 border border-indigo-100/80">
-                    <p className="font-bold text-slate-800 mb-1 flex items-center gap-1.5"><Folder className="w-3.5 h-3.5 text-[#635BFF]" /> Uploads · folders · links</p>
-                    <p className="text-slate-400">Drop files, folders or links into chat to add context.</p>
-                  </div>
-                  <div className="bg-white rounded-xl p-2.5 border border-indigo-100/80">
-                    <p className="font-bold text-slate-800 mb-1 flex items-center gap-1.5"><Activity className="w-3.5 h-3.5 text-[#635BFF]" /> Usage</p>
-                    {realUsage.slice(0, 3).map((u, i) => (<p key={i} className="text-slate-500 truncate">{u.key}: {u.calls} calls · {u.input_tokens}→{u.output_tokens} tok</p>))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </aside>
           </>
         )}
       </div>
