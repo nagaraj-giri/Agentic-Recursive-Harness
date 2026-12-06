@@ -1,0 +1,20 @@
+[package]
+name = "arh-sandbox"
+version = "0.1.0"
+edition = "2021"
+description = "Pure-Rust JS/TS Code Mode sandbox for ARH with gated MCP/host tool bindings and staged approvals"
+
+[dependencies]
+boa_engine = "0.20"
+osar-core = { path = "../vendor/osar/crates/osar-core" }
+osar-policy = { path = "../vendor/osar/crates/osar-policy" }
+osar-tools = { path = "../vendor/osar/crates/osar-tools" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt", "time"] }
+
+[dev-dependencies]
+osar-store = { path = "../vendor/osar/crates/osar-store" }
+osar-telemetry = { path = "../vendor/osar/crates/osar-telemetry" }
+tokio = { version = "1", features = ["full"] }

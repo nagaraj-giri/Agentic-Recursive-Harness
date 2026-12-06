@@ -7,8 +7,10 @@
 //! - **Lifecycle**: facts persist until updated, preferences strengthen with repetition, episodes decay,
 //!   time-based expiry, noise filtering.
 //!
-//! Embeddings use a deterministic feature-hashing vector by default (no downloads); plug a neural
-//! embedder via [`Embedder`] later (Ollama / fastembed).
+//! Embeddings: neural by default (Ollama `nomic-embed-text`, with its query/document prefixes),
+//! every vector tagged with the model that produced it. When Ollama is offline the engine falls back
+//! to deterministic feature hashing, compares mixed vectors lexically, and `reembed_stale` upgrades
+//! them once the neural model is back.
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -79,10 +81,29 @@ pub fn new_id(prefix: &str) -> String {
 }
 
 /// Produces a normalized embedding for text. Neural (Ollama) by default, lexical fallback offline.
+///
+/// Every vector is stored with the tag of the model that produced it, so vectors from different
+/// models (different spaces / dimensions) are never compared, and stale ones can be re-embedded.
 #[async_trait::async_trait]
 pub trait Embedder: Send + Sync {
     async fn embed(&self, text: &str) -> Vec<f32>;
+    /// Tag of the model this embedder is aiming for (e.g. `ollama:nomic-embed-text`).
+    fn id(&self) -> String { HASH_ID.into() }
+    /// (vector, tag of the model that actually produced it). `query = true` uses the retrieval-side
+    /// prompt for asymmetric models; a neural embedder that is offline returns the lexical fallback tag.
+    async fn embed_tagged(&self, text: &str, _query: bool) -> (Vec<f32>, String) { (self.embed(text).await, self.id()) }
+    /// Batch document embedding (default loops `embed_tagged`; neural adapters override with one HTTP call).
+    async fn embed_batch(&self, texts: &[String]) -> Vec<(Vec<f32>, String)> {
+        let mut out = Vec::with_capacity(texts.len());
+        for t in texts { out.push(self.embed_tagged(t, false).await); }
+        out
+    }
 }
+
+/// Tag for the built-in lexical feature-hashing vectors.
+pub const HASH_ID: &str = "hash-256";
+/// Raw neural cosine that means "unrelated" (calibrated to 0).
+pub const NEURAL_FLOOR: f64 = 0.40;
 
 fn hash_embed(text: &str) -> Vec<f32> {
     let mut v = vec![0f32; DIM];
@@ -114,41 +135,133 @@ impl Embedder for HashEmbedder {
 }
 
 /// Neural embedder via Ollama `/api/embed`; falls back to lexical hashing on any failure.
-pub struct OllamaEmbedder { pub model: String, pub base_url: String, client: reqwest::Client }
+/// Adds the task prefixes asymmetric models expect (nomic: `search_query:` / `search_document:`),
+/// L2-normalises the output, and backs off for 30 s after a failure so an offline Ollama never
+/// adds latency to every chat turn.
+pub struct OllamaEmbedder {
+    pub model: String,
+    pub base_url: String,
+    client: reqwest::Client,
+    down_until: std::sync::atomic::AtomicI64,
+}
 impl OllamaEmbedder {
     pub fn new(model: &str) -> Self {
-        Self { model: model.into(), base_url: "http://127.0.0.1:11434".into(), client: reqwest::Client::new() }
+        Self { model: model.into(), base_url: "http://127.0.0.1:11434".into(), client: reqwest::Client::new(), down_until: Default::default() }
+    }
+    fn prefix(&self, query: bool) -> &'static str {
+        let m = self.model.to_lowercase();
+        if m.contains("nomic") { if query { "search_query: " } else { "search_document: " } }
+        else if m.contains("mxbai") && query { "Represent this sentence for searching relevant passages: " }
+        else { "" }
+    }
+    async fn neural(&self, input: &str) -> Option<Vec<f32>> {
+        use std::sync::atomic::Ordering;
+        if now_ms() < self.down_until.load(Ordering::Relaxed) { return None; }
+        let body = serde_json::json!({"model": self.model, "input": input, "truncate": true});
+        let res = self.client.post(format!("{}/api/embed", self.base_url)).json(&body).timeout(std::time::Duration::from_secs(20)).send().await;
+        let out = match res {
+            Ok(resp) if resp.status().is_success() => resp.json::<serde_json::Value>().await.ok().and_then(|v| {
+                v["embeddings"][0].as_array().map(|arr| arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect::<Vec<f32>>())
+            }).filter(|v| !v.is_empty()),
+            _ => None,
+        };
+        match out {
+            Some(mut v) => { normalize(&mut v); Some(v) }
+            None => { self.down_until.store(now_ms() + 30_000, Ordering::Relaxed); None }
+        }
     }
 }
 #[async_trait::async_trait]
 impl Embedder for OllamaEmbedder {
-    async fn embed(&self, text: &str) -> Vec<f32> {
-        let body = serde_json::json!({"model": self.model, "input": text});
-        match self.client.post(format!("{}/api/embed", self.base_url)).json(&body).timeout(std::time::Duration::from_secs(20)).send().await {
-            Ok(resp) if resp.status().is_success() => {
+    async fn embed(&self, text: &str) -> Vec<f32> { self.embed_tagged(text, false).await.0 }
+    fn id(&self) -> String { format!("ollama:{}", self.model) }
+    async fn embed_tagged(&self, text: &str, query: bool) -> (Vec<f32>, String) {
+        let input = format!("{}{}", self.prefix(query), text);
+        match self.neural(&input).await { Some(v) => (v, self.id()), None => (hash_embed(text), HASH_ID.into()) }
+    }
+    async fn embed_batch(&self, texts: &[String]) -> Vec<(Vec<f32>, String)> {
+        use std::sync::atomic::Ordering;
+        if texts.is_empty() || now_ms() < self.down_until.load(Ordering::Relaxed) {
+            return texts.iter().map(|t| (hash_embed(t), HASH_ID.into())).collect();
+        }
+        let pref = self.prefix(false);
+        let inputs: Vec<String> = texts.iter().map(|t| format!("{pref}{t}")).collect();
+        let body = serde_json::json!({"model": self.model, "input": inputs, "truncate": true});
+        if let Ok(resp) = self.client.post(format!("{}/api/embed", self.base_url)).json(&body).timeout(std::time::Duration::from_secs(30)).send().await {
+            if resp.status().is_success() {
                 if let Ok(v) = resp.json::<serde_json::Value>().await {
-                    if let Some(arr) = v["embeddings"][0].as_array() {
-                        let out: Vec<f32> = arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
-                        if !out.is_empty() { return out; }
+                    if let Some(arr) = v["embeddings"].as_array() {
+                        if arr.len() == texts.len() {
+                            return arr.iter().map(|e| {
+                                let mut vec: Vec<f32> = e.as_array().map(|a| a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect()).unwrap_or_default();
+                                normalize(&mut vec);
+                                (vec, self.id())
+                            }).collect();
+                        }
                     }
                 }
-                hash_embed(text)
             }
-            _ => hash_embed(text),
         }
+        self.down_until.store(now_ms() + 30_000, Ordering::Relaxed);
+        texts.iter().map(|t| (hash_embed(t), HASH_ID.into())).collect()
     }
+}
+
+/// Optional OpenAI-compatible cloud embedder (`/v1/embeddings`), with offline hash fallback.
+pub struct OpenAiEmbedder {
+    pub model: String,
+    pub base_url: String,
+    pub api_key: String,
+    client: reqwest::Client,
+}
+impl OpenAiEmbedder {
+    pub fn new(base_url: &str, api_key: &str, model: &str) -> Self {
+        Self { model: model.into(), base_url: base_url.trim_end_matches('/').into(), api_key: api_key.into(), client: reqwest::Client::new() }
+    }
+}
+#[async_trait::async_trait]
+impl Embedder for OpenAiEmbedder {
+    async fn embed(&self, text: &str) -> Vec<f32> { self.embed_tagged(text, false).await.0 }
+    fn id(&self) -> String { format!("openai:{}", self.model) }
+    async fn embed_tagged(&self, text: &str, _query: bool) -> (Vec<f32>, String) {
+        let body = serde_json::json!({"model": self.model, "input": text});
+        if let Ok(resp) = self.client.post(format!("{}/embeddings", self.base_url)).bearer_auth(&self.api_key).json(&body).timeout(std::time::Duration::from_secs(20)).send().await {
+            if resp.status().is_success() {
+                if let Ok(v) = resp.json::<serde_json::Value>().await {
+                    if let Some(arr) = v["data"][0]["embedding"].as_array() {
+                        let mut vec: Vec<f32> = arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
+                        if !vec.is_empty() { normalize(&mut vec); return (vec, self.id()); }
+                    }
+                }
+            }
+        }
+        (hash_embed(text), HASH_ID.into())
+    }
+}
+
+fn normalize(v: &mut [f32]) {
+    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 0.0 { for x in v.iter_mut() { *x /= norm; } }
 }
 
 fn cosine(a: &[f32], b: &[f32]) -> f64 {
     if a.len() != b.len() || a.is_empty() { return 0.0; }
     a.iter().zip(b.iter()).map(|(x, y)| (*x as f64) * (*y as f64)).sum::<f64>().max(0.0)
 }
+/// Cosine similarity of two normalised vectors (0 when the spaces differ).
+pub fn similarity(a: &[f32], b: &[f32]) -> f64 { cosine(a, b) }
+
+/// A vector together with the tag of the model that produced it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Embedding { pub v: Vec<f32>, pub model: String }
 fn to_blob(v: &[f32]) -> Vec<u8> { v.iter().flat_map(|f| f.to_le_bytes()).collect() }
 fn from_blob(b: &[u8]) -> Vec<f32> { b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() }
 
 pub struct MemoryEngine {
     conn: Mutex<Connection>,
     embedder: Box<dyn Embedder>,
+    /// Query-side cache: one chat turn embeds the same question for memory, lessons and skills.
+    qcache: Mutex<std::collections::HashMap<String, Embedding>>,
 }
 
 impl MemoryEngine {
@@ -170,21 +283,91 @@ impl MemoryEngine {
              CREATE TABLE IF NOT EXISTS edge (src TEXT, dst TEXT, kind TEXT, created_at INTEGER, PRIMARY KEY(src,dst,kind));
              CREATE TABLE IF NOT EXISTS profile (ns TEXT PRIMARY KEY, static_json TEXT, dynamic_text TEXT, updated_at INTEGER);",
         )?;
-        Ok(Self { conn: Mutex::new(conn), embedder })
+        // v2: remember which model produced each vector (older rows are NULL = unknown, treated as stale).
+        let has_col = conn.prepare("SELECT emb_model FROM node LIMIT 0").is_ok();
+        if !has_col { conn.execute_batch("ALTER TABLE node ADD COLUMN emb_model TEXT;")?; }
+        conn.execute_batch(&format!("UPDATE node SET emb_model='{HASH_ID}' WHERE emb_model IS NULL AND length(emb)={};", DIM * 4))?;
+        Ok(Self { conn: Mutex::new(conn), embedder, qcache: Mutex::new(Default::default()) })
+    }
+
+    /// Embed a stored document (memory, lesson, skill).
+    pub async fn embed_doc(&self, text: &str) -> Embedding {
+        let (v, model) = self.embedder.embed_tagged(text, false).await;
+        Embedding { v, model }
+    }
+    /// Embed a search query (cached; neural results only, so an offline blip is retried next time).
+    pub async fn embed_query(&self, text: &str) -> Embedding {
+        let key: String = text.chars().take(2000).collect();
+        if let Some(e) = self.qcache.lock().unwrap().get(&key) { return e.clone(); }
+        let (v, model) = self.embedder.embed_tagged(text, true).await;
+        let e = Embedding { v, model };
+        if e.model != HASH_ID {
+            let mut c = self.qcache.lock().unwrap();
+            if c.len() > 256 { c.clear(); }
+            c.insert(key, e.clone());
+        }
+        e
+    }
+    /// Similarity between a query and a stored vector, on a common 0..1 scale.
+    /// Neural cosines are calibrated (unrelated text already scores ~0.4 with nomic), and vectors from
+    /// different models are compared lexically instead of returning 0, so retrieval keeps working
+    /// while re-embedding catches up.
+    pub fn score(q: &Embedding, q_text: &str, d: &Embedding, d_text: &str) -> f64 {
+        if q.model == d.model {
+            let c = cosine(&q.v, &d.v);
+            if q.model == HASH_ID { c } else { ((c - NEURAL_FLOOR) / (1.0 - NEURAL_FLOOR)).clamp(0.0, 1.0) }
+        } else { cosine(&hash_embed(q_text), &hash_embed(d_text)) }
+    }
+    /// The model new vectors should come from.
+    pub fn embedder_id(&self) -> String { self.embedder.id() }
+
+    /// Re-embed up to `limit` nodes whose vector is not from the current model. Stops early (returns
+    /// what it managed) when the neural model is unreachable. Returns (updated, still_stale).
+    pub async fn reembed_stale(&self, limit: usize) -> rusqlite::Result<(usize, usize)> {
+        let want = self.embedder.id();
+        let todo: Vec<(String, String)> = {
+            let conn = self.conn.lock().unwrap();
+            let mut st = conn.prepare("SELECT id, text FROM node WHERE emb_model IS NULL OR emb_model != ?1 LIMIT ?2")?;
+            let rows = st.query_map(params![want, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.flatten().collect();
+            rows
+        };
+        let mut done = 0;
+        for (id, text) in todo {
+            let e = self.embed_doc(&text).await;
+            if e.model != want { break; }
+            let conn = self.conn.lock().unwrap();
+            conn.execute("UPDATE node SET emb=?2, emb_model=?3 WHERE id=?1", params![id, to_blob(&e.v), e.model])?;
+            done += 1;
+        }
+        let stale: i64 = self.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM node WHERE emb_model IS NULL OR emb_model != ?1", params![want], |r| r.get(0))?;
+        Ok((done, stale as usize))
+    }
+
+    /// Which embedder is active, whether the neural model answers, and how much is still lexical.
+    pub async fn embedder_status(&self) -> serde_json::Value {
+        let want = self.embedder.id();
+        let probe = self.embedder.embed_tagged("status probe", true).await;
+        let conn = self.conn.lock().unwrap();
+        let total: i64 = conn.query_row("SELECT COUNT(*) FROM node", [], |r| r.get(0)).unwrap_or(0);
+        let stale: i64 = conn.query_row("SELECT COUNT(*) FROM node WHERE emb_model IS NULL OR emb_model != ?1", params![want], |r| r.get(0)).unwrap_or(0);
+        serde_json::json!({
+            "model": want, "neural": probe.1 == want && want != HASH_ID, "active": probe.1, "dims": probe.0.len(),
+            "nodes": total, "stale": stale,
+        })
     }
 
     pub async fn add(&self, ns: &str, kind: Kind, text: &str, opts: AddOpts) -> rusqlite::Result<Node> {
         let id = new_id("mem");
         let now = now_ms();
-        let emb = self.embedder.embed(text).await;
+        let emb = self.embed_doc(text).await;
         let importance = opts.importance.unwrap_or(0.5);
         let significance = opts.significance.unwrap_or(if kind == Kind::Episode { 0.4 } else { 0.6 });
         let confidence = opts.confidence.unwrap_or(1.0);
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO node (id,ns,kind,text,importance,confidence,significance,created_at,updated_at,expires_at,is_latest,access_count,emb)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,1,0,?10)",
-            params![id, ns, kind.as_str(), text, importance, confidence, significance, now, opts.expires_at, to_blob(&emb)],
+            "INSERT INTO node (id,ns,kind,text,importance,confidence,significance,created_at,updated_at,expires_at,is_latest,access_count,emb,emb_model)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,1,0,?10,?11)",
+            params![id, ns, kind.as_str(), text, importance, confidence, significance, now, opts.expires_at, to_blob(&emb.v), emb.model],
         )?;
         conn.execute("INSERT INTO node_fts (id, text) VALUES (?1, ?2)", params![id, text])?;
         Ok(Node { id, ns: ns.into(), kind, text: text.into(), importance, confidence, significance, created_at: now, updated_at: now, expires_at: opts.expires_at, is_latest: true, access_count: 0 })
@@ -229,7 +412,7 @@ impl MemoryEngine {
 
     /// Hybrid search: FTS5 + cosine + graph expansion, reranked. Returns latest facts by default.
     pub async fn search(&self, ns: &str, query: &str, limit: usize, include_history: bool) -> rusqlite::Result<Vec<SearchHit>> {
-        let qemb = self.embedder.embed(query).await;
+        let qemb = self.embed_query(query).await;
         let conn = self.conn.lock().unwrap();
         let latest_filter = if include_history { "" } else { " AND is_latest=1" };
         let now = now_ms();
@@ -247,16 +430,17 @@ impl MemoryEngine {
         }
 
         // Vector candidates over live nodes in namespace
-        let mut stmt = conn.prepare(&format!("SELECT id,ns,kind,text,importance,confidence,significance,created_at,updated_at,expires_at,is_latest,access_count,emb FROM node WHERE ns=?1{latest_filter}{live}"))?;
-        let nodes: Vec<(Node, Vec<f32>)> = stmt.query_map(params![ns], |r| {
+        let mut stmt = conn.prepare(&format!("SELECT id,ns,kind,text,importance,confidence,significance,created_at,updated_at,expires_at,is_latest,access_count,emb,emb_model FROM node WHERE ns=?1{latest_filter}{live}"))?;
+        let nodes: Vec<(Node, Embedding)> = stmt.query_map(params![ns], |r| {
             let n = Self::row_to_node(r)?;
             let emb: Vec<u8> = r.get(12)?;
-            Ok((n, from_blob(&emb)))
+            let model: Option<String> = r.get(13)?;
+            Ok((n, Embedding { v: from_blob(&emb), model: model.unwrap_or_default() }))
         })?.flatten().collect();
         drop(stmt);
 
         let mut scored: Vec<(Node, f64, f64)> = nodes.into_iter().map(|(n, emb)| {
-            let cos = cosine(&qemb, &emb);
+            let cos = Self::score(&qemb, query, &emb, &n.text);
             let fts = fts_scores.get(&n.id).copied().unwrap_or(0.0);
             let age_days = ((now - n.updated_at) as f64 / 86_400_000.0).max(0.0);
             let recency = 1.0 / (1.0 + age_days / 30.0);
@@ -420,5 +604,50 @@ mod tests {
         e.add("other", Kind::Fact, "Other person fact", AddOpts::default()).await.unwrap();
         let hits = e.search("other", "Raj secret", 5, false).await.unwrap();
         assert!(!hits.iter().any(|h| h.node.text.contains("Raj secret")), "namespaces isolated");
+    }
+
+    /// Embedder that is "offline" until switched on, to test tagging and re-embedding.
+    struct Flaky(std::sync::atomic::AtomicBool);
+    #[async_trait::async_trait]
+    impl Embedder for Flaky {
+        async fn embed(&self, t: &str) -> Vec<f32> { self.embed_tagged(t, false).await.0 }
+        fn id(&self) -> String { "fake:neural".into() }
+        async fn embed_tagged(&self, t: &str, _q: bool) -> (Vec<f32>, String) {
+            if self.0.load(std::sync::atomic::Ordering::Relaxed) { let mut v = hash_embed(t); v.reverse(); (v, self.id()) } else { (hash_embed(t), HASH_ID.into()) }
+        }
+    }
+
+    #[tokio::test]
+    async fn tags_mixed_vectors_and_reembeds() {
+        let e = MemoryEngine::with_embedder(std::env::temp_dir().join(format!("arh-mem-{}.db", new_id("t"))), Box::new(Flaky(false.into()))).unwrap();
+        e.add("raj", Kind::Fact, "Raj is based in Dubai", AddOpts::default()).await.unwrap();
+        let st = e.embedder_status().await;
+        assert_eq!(st["stale"], 1, "offline write is lexical = stale: {st}");
+        // still retrievable while mixed
+        assert!(e.search("raj", "Dubai", 5, false).await.unwrap().iter().any(|h| h.node.text.contains("Dubai")));
+        // neural comes back: re-embed upgrades it
+        let flaky = Flaky(true.into());
+        let e2 = MemoryEngine { conn: e.conn, embedder: Box::new(flaky), qcache: Default::default() };
+        let (done, stale) = e2.reembed_stale(100).await.unwrap();
+        assert_eq!((done, stale), (1, 0));
+        assert!(e2.search("raj", "Dubai", 5, false).await.unwrap().iter().any(|h| h.node.text.contains("Dubai")));
+    }
+
+    /// Real neural check; skipped when Ollama / nomic-embed-text is not available.
+    #[tokio::test]
+    async fn neural_semantic_recall() {
+        let e = MemoryEngine::with_embedder(std::env::temp_dir().join(format!("arh-mem-{}.db", new_id("t"))), Box::new(OllamaEmbedder::new("nomic-embed-text"))).unwrap();
+        if e.embedder_status().await["neural"] != true { eprintln!("ollama offline: skipped"); return; }
+        e.add("raj", Kind::Fact, "Raj is based in Dubai", AddOpts::default()).await.unwrap();
+        e.add("raj", Kind::Fact, "The quarterly budget review is on Thursday", AddOpts::default()).await.unwrap();
+        e.add("raj", Kind::Preference, "Prefers dark mode in every app", AddOpts::default()).await.unwrap();
+        let hits = e.search("raj", "which city does he live in", 3, false).await.unwrap();
+        assert!(hits[0].node.text.contains("Dubai"), "{hits:?}");
+        let q = e.embed_query("which city does he live in").await;
+        let near = e.embed_doc("Raj is based in Dubai").await;
+        let far = e.embed_doc("Prefers dark mode in every app").await;
+        let (a, b) = (MemoryEngine::score(&q, "", &near, ""), MemoryEngine::score(&q, "", &far, ""));
+        eprintln!("calibrated near={a:.3} far={b:.3}");
+        assert!(a > b + 0.1);
     }
 }
