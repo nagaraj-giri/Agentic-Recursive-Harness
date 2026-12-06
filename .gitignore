@@ -20,3 +20,7 @@ osar-eval/home/
 .idea/
 Thumbs.db
 .DS_Store
+
+# python caches
+__pycache__/
+*.pyc

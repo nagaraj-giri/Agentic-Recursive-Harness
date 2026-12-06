@@ -12,13 +12,15 @@ if (-not $NoBuild) {
   Push-Location $root; npx.cmd --yes @tauri-apps/cli@2 build --no-bundle; $code = $LASTEXITCODE; Pop-Location
   if ($code) { throw 'release build failed' }
 }
-$src = "$root\src-tauri\target\release\arh.exe"
+$releaseDir = "$root\src-tauri\target\release"
+$src = "$releaseDir\arh.exe"
 if (-not (Test-Path $src)) { throw "missing $src" }
 $dir = "$env:LOCALAPPDATA\Musaid AI"
 New-Item -ItemType Directory -Force $dir | Out-Null
 Get-Process 'Musaid AI' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 $exe = "$dir\Musaid AI.exe"
 Copy-Item $src $exe -Force
+Get-ChildItem $releaseDir -Filter '*.dll' -ErrorAction SilentlyContinue | Copy-Item -Destination $dir -Force
 Copy-Item "$root\src-tauri\icons\icon.ico" "$dir\icon.ico" -Force
 $ws = New-Object -ComObject WScript.Shell
 foreach ($lnk in @((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Musaid AI.lnk'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'Musaid AI.lnk'))) {

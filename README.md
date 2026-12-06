@@ -49,6 +49,10 @@ Target capabilities (Claude Desktop + Qoder parity):
 - [x] **Dreaming worker** — async LLM extraction of atomic facts/preferences after each chat, links
       `updates`/`extends` relations, rebuilds the always-on profile. Verified: chat → extracted
       "data engineer at Acme Corp" → profile updated (4/4 dream E2E).
+- [x] **Space guard** — task requests from Home (no Space) skip the LLM and offer an inline
+      "Move this chat to a Space" card (existing Space or + New space); the move re-links the chat and
+      replays the request there. Question-style messages ("how do I add a task…?") are not guarded.
+      11/11 `osar-eval/space_guard_e2e.py`, 2/2 unit tests.
 - [ ] Reasoning scaffolds (verify/reflect, tool-grounded math, effort routing)
 - [ ] Proactivity (scheduler, behavior-based suggestions, post-job reflection)
 - [ ] OAuth sign-in; artifact suite Phases B/C (Excalidraw, Perspective, OpenCalc, GenOffice); Yrs co-edit
