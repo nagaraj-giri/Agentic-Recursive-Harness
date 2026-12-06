@@ -5,6 +5,7 @@
 //! outside MCP servers ([`mcp::McpServer`]) and plugins.
 pub mod builtin;
 pub mod mcp;
+pub mod sandbox;
 
 use osar_core::{json as js, Agent, Ctx, Error, Result, Tool, ToolResult, ToolSpec};
 use osar_policy::{decide, Decision, PolicyConfig};
@@ -17,7 +18,12 @@ use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
-pub enum Outcome { Done { result: ToolResult }, NeedsApproval { approval_id: String, reason: String }, Denied { reason: String } }
+pub enum Outcome {
+    Done { result: ToolResult },
+    NeedsApproval { approval_id: String, reason: String },
+    Staged { approval_id: String, tool: String, args: Value, risk: String, reason: String },
+    Denied { reason: String },
+}
 
 pub struct ToolGateway {
     tools: RwLock<BTreeMap<String, Arc<dyn Tool>>>,
@@ -50,9 +56,14 @@ impl ToolGateway {
                 Ok(Outcome::Denied { reason: r })
             }
             Decision::NeedsApproval(r) => {
-                let id = self.store.create_approval(cx.principal.job_id.as_deref(), &agent.id, name, &args, &format!("{:?}", spec.risk).to_lowercase(), &r)?;
-                let _ = self.store.audit(&cx.principal.actor(), "approval.request", name, &json!({"approval": id, "reason": r}));
-                Ok(Outcome::NeedsApproval { approval_id: id, reason: r })
+                let risk = format!("{:?}", spec.risk).to_lowercase();
+                let id = self.store.create_approval(cx.principal.job_id.as_deref(), &agent.id, name, &args, &risk, &r)?;
+                let _ = self.store.audit(&cx.principal.actor(), "approval.request", name, &json!({"approval": id, "reason": r, "code_mode": cx.code_mode}));
+                if cx.code_mode {
+                    Ok(Outcome::Staged { approval_id: id, tool: name.into(), args, risk, reason: r })
+                } else {
+                    Ok(Outcome::NeedsApproval { approval_id: id, reason: r })
+                }
             }
             Decision::Allow => Ok(Outcome::Done { result: self.exec(agent, &tool, &spec, args, cx).await }),
         }

@@ -62,6 +62,8 @@ pub struct ProviderConfig {
 pub struct Gateway {
     providers: RwLock<HashMap<String, (Arc<dyn Provider>, ProviderConfig)>>,
     limits: RwLock<HashMap<String, Arc<Semaphore>>>,
+    /// Per-provider circuit breaker: (consecutive_failures, open_until_ms).
+    breakers: RwLock<HashMap<String, (u32, i64)>>,
     store: Arc<Store>,
     tel: Telemetry,
 }
@@ -70,8 +72,62 @@ fn preset(name: &str) -> Option<&'static (&'static str, &'static str, &'static s
 fn month_start_ms() -> i64 { let d = osar_core::now_ms(); d - (d % (30 * 86_400_000)) }
 fn day_start_ms() -> i64 { let d = osar_core::now_ms(); d - (d % 86_400_000) }
 
+fn is_transient(e: &Error) -> bool {
+    match e {
+        Error::RateLimited(_) => true,
+        Error::Provider(msg) => {
+            let m = msg.to_lowercase();
+            m.contains("timed out") || m.contains("http 500") || m.contains("http 502") || m.contains("http 503") || m.contains("http 504") || m.contains("http 529") || m.contains("connection")
+        }
+        _ => false,
+    }
+}
+
+/// Compact/trim middle messages when a conversation exceeds the character budget (~4 chars/token).
+/// Always preserves the system message(s) and the most recent turns.
+pub fn trim_to_budget(msgs: &[Message], max_chars: usize) -> Vec<Message> {
+    let total: usize = msgs.iter().map(|m| m.content.len()).sum();
+    if total <= max_chars || msgs.len() <= 3 { return msgs.to_vec(); }
+    let mut sys: Vec<Message> = msgs.iter().filter(|m| m.role == osar_core::Role::System).cloned().collect();
+    let rest: Vec<Message> = msgs.iter().filter(|m| m.role != osar_core::Role::System).cloned().collect();
+    let sys_len: usize = sys.iter().map(|m| m.content.len()).sum();
+    let mut avail = max_chars.saturating_sub(sys_len + 200);
+    let mut kept_rev: Vec<Message> = vec![];
+    for m in rest.iter().rev() {
+        let len = m.content.len();
+        if kept_rev.is_empty() || len <= avail {
+            avail = avail.saturating_sub(len);
+            kept_rev.push(m.clone());
+        } else {
+            break;
+        }
+    }
+    let dropped = rest.len().saturating_sub(kept_rev.len());
+    kept_rev.reverse();
+    if dropped > 0 {
+        sys.push(Message::system(format!("[Context compacted: {dropped} earlier message(s) omitted to fit model context window.]")));
+    }
+    sys.extend(kept_rev);
+    sys
+}
+
 impl Gateway {
-    pub fn new(store: Arc<Store>, tel: Telemetry) -> Self { Gateway { providers: RwLock::new(HashMap::new()), limits: RwLock::new(HashMap::new()), store, tel } }
+    pub fn new(store: Arc<Store>, tel: Telemetry) -> Self { Gateway { providers: RwLock::new(HashMap::new()), limits: RwLock::new(HashMap::new()), breakers: RwLock::new(HashMap::new()), store, tel } }
+
+    fn breaker_open(&self, id: &str) -> bool {
+        let now = osar_core::now_ms();
+        self.breakers.read().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|(_, until)| *until > now)
+    }
+    fn record_outcome(&self, id: &str, ok: bool) {
+        let mut b = self.breakers.write().unwrap_or_else(|e| e.into_inner());
+        if ok {
+            b.remove(id);
+        } else {
+            let entry = b.entry(id.to_string()).or_insert((0, 0));
+            entry.0 += 1;
+            if entry.0 >= 3 { entry.1 = osar_core::now_ms() + 30_000; }
+        }
+    }
 
     /// Build an adapter from config (+ key from keychain/env).
     fn build(&self, c: &ProviderConfig) -> Result<Arc<dyn Provider>> {
@@ -88,7 +144,7 @@ impl Gateway {
             "anthropic" => Arc::new(Anthropic { id: c.id.clone(), key: key.ok_or_else(|| Error::Invalid("Anthropic needs an API key".into()))?, base_url: if base.is_empty() { "https://api.anthropic.com".into() } else { base } }),
             "gemini" => Arc::new(Gemini { id: c.id.clone(), key: key.ok_or_else(|| Error::Invalid("Gemini needs an API key".into()))?, base_url: if base.is_empty() { "https://generativelanguage.googleapis.com".into() } else { base } }),
             "cli" => {
-                let bin_name = match c.cli_tool.as_str() { "claude-code" => "claude", "codex" => "codex", "kimi" => "kimi", "qwen-code" => "qwen", "gemini-cli" => "gemini", other => other };
+                let bin_name = match c.cli_tool.as_str() { "antigravity" => "agy", "claude-code" => "claude", "codex" => "codex", "kimi" => "kimi", "qwen-code" => "qwen", "gemini-cli" => "gemini", other => other };
                 let bin = which(bin_name).ok_or_else(|| Error::Invalid(format!("{bin_name} is not installed or not on PATH")))?;
                 Arc::new(Cli { id: c.id.clone(), tool: c.cli_tool.clone(), bin, allowed_tools: vec![] })
             }
@@ -134,7 +190,7 @@ impl Gateway {
                 Err(e) => problems.push(format!("{id}: {e}")),
             }
         }
-        for (tool, bin) in [("claude-code", "claude"), ("codex", "codex"), ("kimi", "kimi"), ("qwen-code", "qwen"), ("gemini-cli", "gemini")] {
+        for (tool, bin) in [("antigravity", "agy"), ("claude-code", "claude"), ("codex", "codex"), ("kimi", "kimi"), ("qwen-code", "qwen"), ("gemini-cli", "gemini")] {
             let id = format!("cli:{tool}");
             if !self.has(&id) && which(bin).is_some() {
                 let c = ProviderConfig { id: id.clone(), kind: "cli".into(), cli_tool: tool.into(), preset: "cli".into(), default_model: if tool == "claude-code" { "sonnet".into() } else { "default".into() }, ..Default::default() };
@@ -185,11 +241,20 @@ impl Gateway {
         v
     }
 
+    /// Capabilities of the primary provider resolved for an agent.
+    pub fn agent_caps(&self, agent: &Agent) -> osar_core::Caps {
+        self.chain(agent).first().and_then(|(pid, _)| self.get(pid)).map(|(p, _)| p.caps()).unwrap_or_default()
+    }
+
     fn cost_aed(&self, cfg: &ProviderConfig, model: &str, u: &osar_core::Usage) -> (f64, bool) {
         if cfg.kind == "cli" || cfg.preset == "ollama" || cfg.preset == "lmstudio" { return (0.0, true); } // subscription / local
         let kind = if cfg.kind == "anthropic" || cfg.kind == "gemini" { cfg.kind.as_str() } else { cfg.preset.as_str() };
         match self.store.price(kind, model) {
-            Some((i, o)) => (((u.input_tokens as f64 * i + u.output_tokens as f64 * o) / 1e6) * AED_PER_USD, true),
+            Some((i, o)) => {
+                let uncached = u.input_tokens.saturating_sub(u.cached_input_tokens);
+                let usd = (uncached as f64 * i + u.cached_input_tokens as f64 * (i * 0.1) + u.output_tokens as f64 * o) / 1e6;
+                (usd * AED_PER_USD, true)
+            }
             None => (0.0, false),
         }
     }
@@ -213,22 +278,49 @@ impl Gateway {
     }
     async fn call_inner(&self, provider: &str, req: &LlmRequest, cx: &Ctx, record_content: bool, on_chunk: Option<&(dyn Fn(String) + Send + Sync)>) -> Result<LlmResponse> {
         let (p, cfg) = self.get(provider).ok_or_else(|| Error::NotFound(format!("provider {provider}")))?;
+        if self.breaker_open(provider) {
+            return Err(Error::Provider(format!("provider {provider} temporarily paused by circuit breaker")));
+        }
+        let max_chars = if cfg.preset == "ollama" || cfg.preset == "lmstudio" { 96_000 } else { 360_000 };
+        let mut req_owned = req.clone();
+        req_owned.messages = trim_to_budget(&req.messages, max_chars);
         let sem = self.limits.read().unwrap_or_else(|e| e.into_inner()).get(provider).cloned().unwrap_or_else(|| Arc::new(Semaphore::new(2)));
-        let mut sp = self.tel.start(format!("chat {}", req.model), "llm", cx);
+        let mut sp = self.tel.start(format!("chat {}", req_owned.model), "llm", cx);
         sp.attr("gen_ai.operation.name", "chat").attr("gen_ai.provider.name", cfg.preset.clone()).attr("osar.provider.id", provider.to_string())
-            .attr("gen_ai.request.model", req.model.clone()).attr("osar.provider.kind", cfg.kind.clone());
-        if record_content { sp.attr("gen_ai.input.messages", serde_json::to_string(&req.messages).unwrap_or_default().chars().take(20_000).collect::<String>()); }
+            .attr("gen_ai.request.model", req_owned.model.clone()).attr("osar.provider.kind", cfg.kind.clone());
+        if record_content { sp.attr("gen_ai.input.messages", serde_json::to_string(&req_owned.messages).unwrap_or_default().chars().take(20_000).collect::<String>()); }
         let t0 = std::time::Instant::now();
         let _permit = sem.acquire_owned().await.map_err(|_| Error::Internal("semaphore closed".into()))?;
-        let r = match on_chunk { Some(f) => p.complete_stream(req, cx, f).await, None => p.complete(req, cx).await };
+        let mut r = Err(Error::Provider("no attempt".into()));
+        let delays = [400u64, 1200, 2800];
+        for attempt in 0..=delays.len() {
+            let emitted = std::sync::atomic::AtomicBool::new(false);
+            let res = match on_chunk {
+                Some(f) => {
+                    let wrap = |chunk: String| { emitted.store(true, std::sync::atomic::Ordering::SeqCst); f(chunk); };
+                    p.complete_stream(&req_owned, cx, &wrap).await
+                }
+                None => p.complete(&req_owned, cx).await,
+            };
+            match res {
+                Ok(ok) => { r = Ok(ok); break; }
+                Err(e) if attempt < delays.len() && is_transient(&e) && !emitted.load(std::sync::atomic::Ordering::SeqCst) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(delays[attempt])).await;
+                    r = Err(e);
+                }
+                Err(e) => { r = Err(e); break; }
+            }
+        }
+        self.record_outcome(provider, r.is_ok());
         let ms = t0.elapsed().as_millis() as u64;
         let mut row = UsageRow { gateway: "llm".into(), user_id: cx.principal.user_id.clone(), agent_id: cx.principal.agent_id.clone(), job_id: cx.principal.job_id.clone(),
-            project_id: cx.principal.project_id.clone(), provider: provider.into(), model: req.model.clone(), ms, ok: r.is_ok(), ..Default::default() };
+            project_id: cx.principal.project_id.clone(), provider: provider.into(), model: req_owned.model.clone(), ms, ok: r.is_ok(), ..Default::default() };
         match &r {
             Ok(resp) => {
                 let (aed, priced) = self.cost_aed(&cfg, &resp.model, &resp.usage);
                 row.in_tok = resp.usage.input_tokens; row.out_tok = resp.usage.output_tokens; row.cost_aed = aed;
                 sp.attr("gen_ai.response.model", resp.model.clone()).attr("gen_ai.usage.input_tokens", resp.usage.input_tokens).attr("gen_ai.usage.output_tokens", resp.usage.output_tokens)
+                    .attr("gen_ai.usage.cached_input_tokens", resp.usage.cached_input_tokens).attr("gen_ai.usage.reasoning_tokens", resp.usage.reasoning_tokens)
                     .attr("osar.cost.aed", aed).attr("osar.cost.priced", priced);
                 if let Some(eq) = resp.usage.cost_usd { sp.attr("osar.cost.equivalent_aed", eq * AED_PER_USD); }
                 if record_content { sp.attr("gen_ai.output.messages", resp.text.chars().take(20_000).collect::<String>()); }
@@ -362,5 +454,20 @@ mod tests {
         assert_eq!(chunks.lock().unwrap().join(""), "hello world", "chunks must reconstruct the full text");
         let u = store.usage_by("provider", 0, i64::MAX).unwrap();
         assert_eq!(u.iter().map(|x| x["calls"].as_i64().unwrap()).sum::<i64>(), 2, "down + streamed: {u:?}");
+    }
+
+    #[test]
+    fn context_budgeter_trims_middle_turns() {
+        let msgs = vec![
+            Message::system("sys"),
+            Message::user("a".repeat(500)),
+            Message::assistant("b".repeat(500)),
+            Message::user("c".repeat(100)),
+            Message::assistant("d".repeat(100)),
+        ];
+        let trimmed = trim_to_budget(&msgs, 600);
+        assert_eq!(trimmed[0].content, "sys");
+        assert!(trimmed.iter().any(|m| m.content.contains("Context compacted")));
+        assert_eq!(trimmed.last().unwrap().content, "d".repeat(100));
     }
 }

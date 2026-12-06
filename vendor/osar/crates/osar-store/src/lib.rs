@@ -1,5 +1,7 @@
 //! # osar-store
 //! One SQLite file holds the runtime's state. The host app keeps its own database.
+pub mod backend;
+
 use osar_core::{new_id, now_ms, Agent, Error, Job, JobStatus, Result};
 use osar_telemetry::{SpanData, SpanSink};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -8,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Mutex;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS agent (id TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL DEFAULT 'global', project_id TEXT,
   data TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER, updated_at INTEGER);
@@ -42,6 +44,8 @@ CREATE INDEX IF NOT EXISTS ix_span_job ON span(job_id);
 CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, target TEXT, detail TEXT, prev_hash TEXT, hash TEXT);
 CREATE TABLE IF NOT EXISTS memory (id TEXT PRIMARY KEY, agent_id TEXT, text TEXT NOT NULL, source TEXT, pinned INTEGER DEFAULT 0, at INTEGER);
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(id UNINDEXED, text, tokenize='unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS memory_vec (id TEXT PRIMARY KEY, agent_id TEXT, user_id TEXT, project_id TEXT, vec TEXT, expires_at INTEGER);
+CREATE INDEX IF NOT EXISTS ix_mem_vec_scope ON memory_vec(project_id, user_id, agent_id);
 CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT);
 "#;
 
@@ -52,8 +56,27 @@ const PRICES: &[(&str, &str, f64, f64)] = &[
     ("openai", "o4-mini", 1.1, 4.4), ("gemini", "gemini-2.5-flash", 0.3, 2.5), ("gemini", "gemini-2.5-pro", 1.25, 10.0),
     ("groq", "llama", 0.05, 0.08), ("deepseek", "deepseek", 0.27, 1.1), ("mistral", "mistral", 0.4, 2.0), ("xai", "grok", 3.0, 15.0),
 ];
-/// UAE dirham is pegged to the US dollar.
+/// UAE dirham is pegged to the US dollar (internal ledger baseline).
 pub const AED_PER_USD: f64 = 3.6725;
+
+/// Configurable display/budget currency (defaults to AED for backwards compatibility).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Currency { pub code: String, pub rate_per_usd: f64 }
+impl Currency {
+    pub fn from_code(code: &str) -> Self {
+        match code.trim().to_ascii_uppercase().as_str() {
+            "USD" => Self { code: "USD".into(), rate_per_usd: 1.0 },
+            "EUR" => Self { code: "EUR".into(), rate_per_usd: 0.92 },
+            "GBP" => Self { code: "GBP".into(), rate_per_usd: 0.79 },
+            "SAR" => Self { code: "SAR".into(), rate_per_usd: 3.75 },
+            "INR" => Self { code: "INR".into(), rate_per_usd: 84.0 },
+            _ => Self { code: "AED".into(), rate_per_usd: AED_PER_USD },
+        }
+    }
+    pub fn convert_from_aed(&self, cost_aed: f64) -> f64 {
+        (cost_aed / AED_PER_USD) * self.rate_per_usd
+    }
+}
 
 pub struct Store { c: Mutex<Connection> }
 
@@ -82,6 +105,15 @@ impl Store {
     // ------------------------------------------------ settings
     pub fn setting(&self, k: &str) -> Option<String> { self.conn().query_row("SELECT value FROM setting WHERE key=?1", [k], |r| r.get(0)).optional().ok().flatten() }
     pub fn set_setting(&self, k: &str, v: &str) -> Result<()> { self.conn().execute("INSERT INTO setting VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2", params![k, v]).map_err(e)?; Ok(()) }
+    /// Configured currency (setting `currency`, defaulting to `AED`).
+    pub fn currency(&self) -> Currency {
+        let code = self.setting("currency").unwrap_or_else(|| "AED".into());
+        let mut c = Currency::from_code(&code);
+        if let Some(rate) = self.setting("currency_rate_per_usd").and_then(|r| r.parse::<f64>().ok()).filter(|&x| x > 0.0) {
+            c.rate_per_usd = rate;
+        }
+        c
+    }
 
     // ------------------------------------------------ agents
     pub fn save_agent(&self, a: &Agent) -> Result<()> {
@@ -176,10 +208,21 @@ impl Store {
     /// Full step rows (with input/output) for a job, optionally one phase — used to rebuild agent transcripts.
     pub fn step_rows(&self, job: &str, phase: Option<usize>) -> Result<Vec<Value>> {
         let c = self.conn();
-        let mut st = c.prepare("SELECT phase, agent_id, kind, status, summary, input, output, at FROM step WHERE job_id=?1 AND (?2 IS NULL OR phase=?2) ORDER BY id").map_err(e)?;
-        let v = st.query_map(params![job, phase.map(|p| p as i64)], |r| Ok(json!({"phase": r.get::<_, Option<i64>>(0)?, "agent_id": r.get::<_, Option<String>>(1)?,
-            "kind": r.get::<_, String>(2)?, "status": r.get::<_, String>(3)?, "summary": r.get::<_, String>(4)?, "input": r.get::<_, Option<String>>(5)?,
-            "output": r.get::<_, Option<String>>(6)?, "at": r.get::<_, i64>(7)?}))).map_err(e)?.filter_map(|r| r.ok()).collect();
+        let mut st = c.prepare("SELECT id, phase, agent_id, kind, status, summary, input, output, trace_id, at FROM step WHERE job_id=?1 AND (?2 IS NULL OR phase=?2) ORDER BY id").map_err(e)?;
+        let v = st.query_map(params![job, phase.map(|p| p as i64)], |r| Ok(json!({
+            "id": r.get::<_, i64>(0)?, "phase": r.get::<_, Option<i64>>(1)?, "agent_id": r.get::<_, Option<String>>(2)?,
+            "kind": r.get::<_, String>(3)?, "status": r.get::<_, String>(4)?, "summary": r.get::<_, String>(5)?, "input": r.get::<_, Option<String>>(6)?,
+            "output": r.get::<_, Option<String>>(7)?, "trace_id": r.get::<_, Option<String>>(8)?, "at": r.get::<_, i64>(9)?}))).map_err(e)?.filter_map(|r| r.ok()).collect();
+        Ok(v)
+    }
+    /// Step rows with `id <= max_step_id` (used for time-travel job forking & replay).
+    pub fn step_rows_upto(&self, job: &str, max_step_id: i64) -> Result<Vec<Value>> {
+        let c = self.conn();
+        let mut st = c.prepare("SELECT id, phase, agent_id, kind, status, summary, input, output, trace_id, at FROM step WHERE job_id=?1 AND id<=?2 ORDER BY id").map_err(e)?;
+        let v = st.query_map(params![job, max_step_id], |r| Ok(json!({
+            "id": r.get::<_, i64>(0)?, "phase": r.get::<_, Option<i64>>(1)?, "agent_id": r.get::<_, Option<String>>(2)?,
+            "kind": r.get::<_, String>(3)?, "status": r.get::<_, String>(4)?, "summary": r.get::<_, String>(5)?, "input": r.get::<_, Option<String>>(6)?,
+            "output": r.get::<_, Option<String>>(7)?, "trace_id": r.get::<_, Option<String>>(8)?, "at": r.get::<_, i64>(9)?}))).map_err(e)?.filter_map(|r| r.ok()).collect();
         Ok(v)
     }
     pub fn count_steps(&self, job: &str, agent: &str) -> u32 {
@@ -307,21 +350,88 @@ impl Store {
         Ok(v)
     }
 
-    // ------------------------------------------------ memory (local default; Cognee via osar-memory)
+    // ------------------------------------------------ memory (local FTS + optional vector hybrid; Cognee via osar-memory)
     pub fn remember(&self, agent: Option<&str>, text: &str, source: &str) -> Result<String> {
-        let id = new_id("mem"); let c = self.conn();
-        c.execute("INSERT INTO memory(id,agent_id,text,source,at) VALUES(?1,?2,?3,?4,?5)", params![id, agent, text, source, now_ms()]).map_err(e)?;
+        self.remember_scoped(agent, None, None, text, source, None, None)
+    }
+    pub fn remember_scoped(&self, agent: Option<&str>, user_id: Option<&str>, project_id: Option<&str>, text: &str, source: &str, embedding: Option<&[f32]>, ttl_ms: Option<i64>) -> Result<String> {
+        let id = new_id("mem"); let now = now_ms(); let exp = ttl_ms.map(|t| now + t);
+        let vec_json = embedding.map(|v| serde_json::to_string(v).unwrap_or_default());
+        let c = self.conn();
+        c.execute("INSERT INTO memory(id,agent_id,text,source,at) VALUES(?1,?2,?3,?4,?5)", params![id, agent, text, source, now]).map_err(e)?;
         c.execute("INSERT INTO memory_fts(id,text) VALUES(?1,?2)", params![id, text]).map_err(e)?;
+        c.execute("INSERT OR REPLACE INTO memory_vec(id,agent_id,user_id,project_id,vec,expires_at) VALUES(?1,?2,?3,?4,?5,?6)", params![id, agent, user_id, project_id, vec_json, exp]).map_err(e)?;
         Ok(id)
     }
     pub fn recall(&self, agent: Option<&str>, query: &str, limit: u32) -> Result<Vec<Value>> {
-        let q: String = query.split(|ch: char| !ch.is_alphanumeric()).filter(|w| w.len() > 2).map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" OR ");
-        if q.is_empty() { return Ok(vec![]); }
+        self.recall_hybrid(agent, None, None, query, None, limit)
+    }
+    /// Hybrid recall combining SQLite FTS5 BM25 rank + cosine vector similarity via Reciprocal Rank Fusion (RRF),
+    /// filtered by `(agent_id, user_id, project_id)` scope and TTL expiration.
+    pub fn recall_hybrid(&self, agent: Option<&str>, user_id: Option<&str>, project_id: Option<&str>, query: &str, query_vec: Option<&[f32]>, limit: u32) -> Result<Vec<Value>> {
+        let now = now_ms();
         let c = self.conn();
-        let mut st = c.prepare("SELECT m.id, m.text, m.agent_id, m.at FROM memory_fts f JOIN memory m ON m.id=f.id WHERE memory_fts MATCH ?1 AND (?2 IS NULL OR m.agent_id=?2 OR m.agent_id IS NULL) ORDER BY bm25(memory_fts) LIMIT ?3").map_err(e)?;
-        let v = st.query_map(params![q, agent, limit], |r| Ok(json!({"id": r.get::<_, String>(0)?, "text": r.get::<_, String>(1)?, "agent_id": r.get::<_, Option<String>>(2)?, "at": r.get::<_, i64>(3)?})))
-            .map_err(e)?.filter_map(|r| r.ok()).collect();
-        Ok(v)
+        let mut fts_ranks: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut items: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+        let q: String = query.split(|ch: char| !ch.is_alphanumeric()).filter(|w| w.len() > 2).map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" OR ");
+        if !q.is_empty() {
+            let mut st = c.prepare(
+                "SELECT m.id, m.text, m.agent_id, m.at FROM memory_fts f
+                 JOIN memory m ON m.id=f.id
+                 LEFT JOIN memory_vec v ON v.id=m.id
+                 WHERE memory_fts MATCH ?1
+                   AND (?2 IS NULL OR m.agent_id=?2 OR m.agent_id IS NULL)
+                   AND (?3 IS NULL OR v.project_id IS NULL OR v.project_id=?3)
+                   AND (?4 IS NULL OR v.user_id IS NULL OR v.user_id=?4)
+                   AND (v.expires_at IS NULL OR v.expires_at > ?5)
+                 ORDER BY bm25(memory_fts) LIMIT ?6"
+            ).map_err(e)?;
+            let rows = st.query_map(params![q, agent, project_id, user_id, now, (limit * 3).max(15)], |r| {
+                Ok((r.get::<_, String>(0)?, json!({"id": r.get::<_, String>(0)?, "text": r.get::<_, String>(1)?, "agent_id": r.get::<_, Option<String>>(2)?, "at": r.get::<_, i64>(3)?})))
+            }).map_err(e)?;
+            for (rank, row) in rows.filter_map(|r| r.ok()).enumerate() {
+                fts_ranks.insert(row.0.clone(), rank + 1);
+                items.insert(row.0, row.1);
+            }
+        }
+        let mut vec_ranks: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        if let Some(qv) = query_vec.filter(|v| !v.is_empty()) {
+            let mut st = c.prepare(
+                "SELECT m.id, m.text, m.agent_id, m.at, v.vec FROM memory_vec v
+                 JOIN memory m ON m.id=v.id
+                 WHERE v.vec IS NOT NULL
+                   AND (?1 IS NULL OR m.agent_id=?1 OR m.agent_id IS NULL)
+                   AND (?2 IS NULL OR v.project_id IS NULL OR v.project_id=?2)
+                   AND (?3 IS NULL OR v.user_id IS NULL OR v.user_id=?3)
+                   AND (v.expires_at IS NULL OR v.expires_at > ?4)
+                 ORDER BY m.at DESC LIMIT 500"
+            ).map_err(e)?;
+            let mut scored: Vec<(f32, String, Value)> = st.query_map(params![agent, project_id, user_id, now], |r| {
+                let id: String = r.get(0)?;
+                let text: String = r.get(1)?;
+                let ag: Option<String> = r.get(2)?;
+                let at: i64 = r.get(3)?;
+                let raw_vec: String = r.get(4)?;
+                Ok((id, text, ag, at, raw_vec))
+            }).map_err(e)?.filter_map(|r| r.ok()).filter_map(|(id, text, ag, at, raw_vec)| {
+                let vec: Vec<f32> = serde_json::from_str(&raw_vec).ok()?;
+                let sim = cosine(qv, &vec);
+                if sim <= 0.05 { return None; }
+                Some((sim, id.clone(), json!({"id": id, "text": text, "agent_id": ag, "at": at, "score": sim})))
+            }).collect();
+            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            for (rank, (_, id, val)) in scored.into_iter().take((limit * 3).max(15) as usize).enumerate() {
+                vec_ranks.insert(id.clone(), rank + 1);
+                items.entry(id).or_insert(val);
+            }
+        }
+        let mut fused: Vec<(f64, Value)> = items.into_iter().map(|(id, val)| {
+            let rrf_fts = fts_ranks.get(&id).map(|&r| 1.0 / (60.0 + r as f64)).unwrap_or(0.0);
+            let rrf_vec = vec_ranks.get(&id).map(|&r| 1.0 / (60.0 + r as f64)).unwrap_or(0.0);
+            (rrf_fts + rrf_vec, val)
+        }).collect();
+        fused.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(fused.into_iter().take(limit as usize).map(|(_, v)| v).collect())
     }
     pub fn memories(&self, agent: Option<&str>) -> Result<Vec<Value>> {
         let c = self.conn();
@@ -330,7 +440,15 @@ impl Store {
             .map_err(e)?.filter_map(|r| r.ok()).collect();
         Ok(v)
     }
-    pub fn forget(&self, id: &str) -> Result<()> { let c = self.conn(); c.execute("DELETE FROM memory WHERE id=?1", [id]).map_err(e)?; c.execute("DELETE FROM memory_fts WHERE id=?1", [id]).map_err(e)?; Ok(()) }
+    pub fn forget(&self, id: &str) -> Result<()> { let c = self.conn(); c.execute("DELETE FROM memory WHERE id=?1", [id]).map_err(e)?; c.execute("DELETE FROM memory_fts WHERE id=?1", [id]).map_err(e)?; c.execute("DELETE FROM memory_vec WHERE id=?1", [id]).map_err(e)?; Ok(()) }
+}
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() || a.is_empty() { return 0.0; }
+    let mut dot = 0.0f32; let mut na = 0.0f32; let mut nb = 0.0f32;
+    for (x, y) in a.iter().zip(b.iter()) { dot += x * y; na += x * x; nb += y * y; }
+    let denom = na.sqrt() * nb.sqrt();
+    if denom == 0.0 { 0.0 } else { dot / denom }
 }
 
 fn span_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {

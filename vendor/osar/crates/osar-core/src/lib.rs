@@ -76,6 +76,8 @@ pub struct Ctx {
     pub dry_run: bool,
     /// Working folder for this job (files the agents build).
     pub workdir: Option<std::path::PathBuf>,
+    /// True when executing inside a Code Mode script (approval-gated calls stage instead of blocking).
+    pub code_mode: bool,
 }
 
 // ---------------------------------------------------------------- agents
@@ -125,13 +127,40 @@ fn yes() -> bool { true }
 // ---------------------------------------------------------------- LLM
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum Role { System, User, Assistant }
+pub enum Role { System, User, Assistant, Tool }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    #[serde(default)] pub args: Value,
+}
+
+/// Multimodal content part (image or PDF document) carried alongside plain text on [`Message`] or [`WorkRequest`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContentPart {
+    Text { text: String },
+    ImageUrl { url: String },
+    ImageBase64 { media_type: String, data: String },
+    DocumentPdf { media_type: String, data: String, #[serde(default)] filename: Option<String> },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Message { pub role: Role, pub content: String }
+pub struct Message {
+    pub role: Role,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub parts: Vec<ContentPart>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub tool_calls: Vec<ToolCall>,
+}
 impl Message {
-    pub fn system(s: impl Into<String>) -> Self { Self { role: Role::System, content: s.into() } }
-    pub fn user(s: impl Into<String>) -> Self { Self { role: Role::User, content: s.into() } }
-    pub fn assistant(s: impl Into<String>) -> Self { Self { role: Role::Assistant, content: s.into() } }
+    pub fn system(s: impl Into<String>) -> Self { Self { role: Role::System, content: s.into(), parts: vec![], tool_call_id: None, tool_calls: vec![] } }
+    pub fn user(s: impl Into<String>) -> Self { Self { role: Role::User, content: s.into(), parts: vec![], tool_call_id: None, tool_calls: vec![] } }
+    pub fn user_parts(s: impl Into<String>, parts: Vec<ContentPart>) -> Self { Self { role: Role::User, content: s.into(), parts, tool_call_id: None, tool_calls: vec![] } }
+    pub fn assistant(s: impl Into<String>) -> Self { Self { role: Role::Assistant, content: s.into(), parts: vec![], tool_call_id: None, tool_calls: vec![] } }
+    pub fn assistant_tools(text: impl Into<String>, calls: Vec<ToolCall>) -> Self { Self { role: Role::Assistant, content: text.into(), parts: vec![], tool_call_id: None, tool_calls: calls } }
+    pub fn tool_result(call_id: impl Into<String>, content: impl Into<String>) -> Self { Self { role: Role::Tool, content: content.into(), parts: vec![], tool_call_id: Some(call_id.into()), tool_calls: vec![] } }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -140,19 +169,35 @@ pub struct LlmRequest {
     pub messages: Vec<Message>,
     /// When set, the answer must be JSON matching this (simplified) JSON Schema.
     #[serde(default)] pub json_schema: Option<Value>,
+    /// Native tools offered to the model (used when provider supports native function calling).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub tools: Vec<ToolSpec>,
+    /// Hint to enable prompt caching on static system/tool prefixes (e.g. Anthropic cache_control).
+    #[serde(default)] pub cache_system: bool,
     #[serde(default)] pub max_tokens: Option<u32>,
     #[serde(default)] pub temperature: Option<f32>,
     #[serde(default)] pub timeout_secs: Option<u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct Usage { pub input_tokens: u64, pub output_tokens: u64, #[serde(default)] pub cost_usd: Option<f64> }
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    #[serde(default)] pub cost_usd: Option<f64>,
+    #[serde(default)] pub cached_input_tokens: u64,
+    #[serde(default)] pub reasoning_tokens: u64,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct LlmResponse { pub text: String, pub usage: Usage, pub model: String, #[serde(default)] pub json: Option<Value> }
+pub struct LlmResponse {
+    pub text: String,
+    pub usage: Usage,
+    pub model: String,
+    #[serde(default)] pub json: Option<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub tool_calls: Vec<ToolCall>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ModelInfo { pub id: String, #[serde(default)] pub name: String }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct Caps { pub json_mode: bool, pub builds_files: bool, pub subscription: bool, pub local: bool }
+pub struct Caps { pub json_mode: bool, pub builds_files: bool, pub subscription: bool, pub local: bool, #[serde(default)] pub native_tools: bool }
 
 /// An LLM adapter. Implement this to support a new provider.
 #[async_trait]
@@ -248,7 +293,10 @@ pub enum StepState { #[default] Pending, Running, Done, Blocked, NeedsUser, Skip
 pub struct PlanStep { pub title: String, #[serde(default)] pub state: StepState }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Phase {
+    #[serde(default)] pub id: String,
     pub name: String,
+    /// Optional DAG dependencies (phase ids that must finish before this phase runs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub depends_on: Vec<String>,
     /// Agent id assigned by the router.
     #[serde(default)] pub agent_id: String,
     /// Role the planner asked for (analyst, builder, reviewer, researcher…).
@@ -276,6 +324,10 @@ pub struct Job {
     #[serde(default)] pub qa_loops: u32,
     #[serde(default)] pub waiting_for: Option<String>,
     #[serde(default)] pub result: Option<String>,
+    /// True once any untrusted external/web/MCP output was read in this job (persisted across pauses/restarts).
+    #[serde(default)] pub tainted: bool,
+    /// Optional multimodal attachments (images, PDFs) submitted with the request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub attachments: Vec<ContentPart>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -292,6 +344,8 @@ pub struct WorkRequest {
     /// Hop count for agent→agent chains (loop guard).
     #[serde(default)] pub hop: u32,
     #[serde(default)] pub chain_id: Option<String>,
+    /// Optional multimodal attachments (images, PDFs) passed to planner and work phases.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub attachments: Vec<ContentPart>,
 }
 
 /// Runtime events (streamed to UIs via SSE / host callbacks).

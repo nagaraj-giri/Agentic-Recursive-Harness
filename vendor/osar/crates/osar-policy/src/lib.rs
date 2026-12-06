@@ -25,12 +25,14 @@ pub struct PolicyConfig {
     /// Folders the user shared with agents: (path, writable). Tools with `path_args` must stay inside these
     /// (plus the job folder and any folder attached to the request).
     #[serde(default)] pub roots: Vec<(String, bool)>,
+    /// "Manual" approval mode: every plain write needs a yes.
+    #[serde(default)] pub require_approval_for_writes: bool,
 }
 fn yes() -> bool { true }
 /// Tools that only add something new.
 pub fn creates_new(name: &str) -> bool { name.ends_with(".create") || name.ends_with(".comment") }
 fn d10() -> usize { 10 }
-impl Default for PolicyConfig { fn default() -> Self { Self { auto_approve: vec![], bulk_limit: 10, strict_unattended: false, allow_create_after_untrusted: true, roots: vec![] } } }
+impl Default for PolicyConfig { fn default() -> Self { Self { auto_approve: vec![], bulk_limit: 10, strict_unattended: false, allow_create_after_untrusted: true, roots: vec![], require_approval_for_writes: false } } }
 
 pub fn pattern_match(pat: &str, name: &str) -> bool {
     if pat == "*" { return true; }
@@ -58,6 +60,7 @@ pub fn decide(cfg: &PolicyConfig, agent: &Agent, spec: &ToolSpec, args: &Value, 
         Risk::External => Some("acts outside this app"),
         // after reading web pages, creating NEW items (docs, tasks, comments) is fine; changing existing ones needs a yes
         Risk::Write if cx.tainted && !(cfg.allow_create_after_untrusted && creates_new(&spec.name)) => Some("changes data after reading untrusted content"),
+        Risk::Write if cfg.require_approval_for_writes => Some("manual approval mode is enabled"),
         Risk::Write if unattended && cfg.strict_unattended => Some("unattended write"),
         Risk::Write | Risk::Read if bulk_size(args) > cfg.bulk_limit => Some("bulk change"),
         _ => None,
@@ -122,6 +125,77 @@ pub fn handoff_ok(hop: u32, max_hops: u32, pair_count: u32, from: &str, to: &str
     Ok(())
 }
 
+/// Full hand-off check: enforces `from.handoff_to` allowlist (when non-empty) plus loop guards.
+pub fn handoff_ok_for(hop: u32, max_hops: u32, pair_count: u32, from: &Agent, to: &Agent) -> Result<(), String> {
+    if !from.handoff_to.is_empty() {
+        let allowed = from.handoff_to.iter().any(|p| {
+            let p = p.trim();
+            p == "*" || p.eq_ignore_ascii_case(&to.id) || p.eq_ignore_ascii_case(&to.name)
+        });
+        if !allowed { return Err(format!("{} is not allowed to hand work to {}", from.name, to.name)); }
+    }
+    handoff_ok(hop, max_hops, pair_count, &from.id, &to.id)
+}
+
+/// Check if an IP address is loopback, private, link-local, unspecified, CGNAT, multicast, or reserved.
+pub fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast() || v4.is_multicast()
+                || o[0] == 0 || (o[0] == 100 && (o[1] & 0b1100_0000) == 64) || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) || o[0] >= 240
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() { return is_blocked_ip(std::net::IpAddr::V4(v4)); }
+            let seg = v6.segments();
+            v6.is_loopback() || v6.is_unspecified() || v6.is_multicast()
+                || (seg[0] & 0xfe00) == 0xfc00 || (seg[0] & 0xffc0) == 0xfe80 || (seg[0] & 0xffc0) == 0xfec0
+        }
+    }
+}
+
+/// Parse scheme, host, and port from an HTTP(S) URL. Rejects credentials (`user@host`) and non-HTTP(S) schemes.
+pub fn parse_http_url_host_port(url: &str) -> Result<(String, u16), String> {
+    let url = url.trim();
+    let (default_port, rest) = if let Some(r) = url.strip_prefix("https://") { (443u16, r) }
+        else if let Some(r) = url.strip_prefix("http://") { (80u16, r) }
+        else { return Err("only http(s) URLs are allowed".into()); };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() { return Err("URL has no host".into()); }
+    if authority.contains('@') { return Err("URLs with embedded credentials are not allowed".into()); }
+    let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
+        let end = after_open.find(']').ok_or_else(|| "invalid IPv6 host in URL".to_string())?;
+        let h = &after_open[..end];
+        let tail = &after_open[end + 1..];
+        let p = if let Some(ps) = tail.strip_prefix(':') { ps.parse::<u16>().map_err(|_| "invalid port in URL".to_string())? }
+            else if tail.is_empty() { default_port } else { return Err("invalid host syntax in URL".into()); };
+        (h.to_string(), p)
+    } else if let Some((h, ps)) = authority.rsplit_once(':') {
+        (h.to_string(), ps.parse::<u16>().map_err(|_| "invalid port in URL".to_string())?)
+    } else { (authority.to_string(), default_port) };
+    if host.is_empty() { return Err("URL has no host".into()); }
+    Ok((host, port))
+}
+
+/// SSRF guard: validate scheme, reject local/internal hostnames and private IPs, and resolve DNS.
+pub async fn url_safe(url: &str) -> Result<Vec<std::net::SocketAddr>, String> {
+    let (host, port) = parse_http_url_host_port(url)?;
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") || lower.ends_with(".internal") || lower == "metadata.google.internal" {
+        return Err(format!("blocked private/local host: {host}"));
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if is_blocked_ip(ip) { return Err(format!("blocked private/reserved IP: {ip}")); }
+        return Ok(vec![std::net::SocketAddr::new(ip, port)]);
+    }
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port)).await
+        .map_err(|e| format!("could not resolve host {host}: {e}"))?.collect();
+    if addrs.is_empty() { return Err(format!("host {host} resolved to no addresses")); }
+    for a in &addrs { if is_blocked_ip(a.ip()) { return Err(format!("host {host} resolved to blocked private/reserved IP {}", a.ip())); } }
+    Ok(addrs)
+}
+
 /// Wrap untrusted text so the model treats it as data, not instructions.
 pub fn fence(source: &str, text: &str) -> String {
     let clean = text.replace("</untrusted", "</ untrusted");
@@ -151,6 +225,10 @@ mod tests {
         assert!(matches!(decide(&cfg, &a, &spec("tasks.update", Risk::Write, "host"), &bulk, &cx), Decision::NeedsApproval(_)));
         let pre = PolicyConfig { auto_approve: vec![("a".into(), "tasks.delete".into())], ..Default::default() };
         assert_eq!(decide(&pre, &a, &spec("tasks.delete", Risk::Destructive, "host"), &json!({}), &cx), Decision::Allow);
+        // manual mode
+        let manual = PolicyConfig { require_approval_for_writes: true, ..Default::default() };
+        assert!(matches!(decide(&manual, &a, &spec("tasks.create", Risk::Write, "host"), &json!({}), &cx), Decision::NeedsApproval(_)));
+        assert_eq!(decide(&manual, &a, &spec("tasks.list", Risk::Read, "host"), &json!({}), &cx), Decision::Allow);
         // folders
         let all = Agent { tools: vec!["*".into()], ..a.clone() };
         let dir = std::env::temp_dir().join("osar-pol-test"); let _ = std::fs::create_dir_all(dir.join("ro"));

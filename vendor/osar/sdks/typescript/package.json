@@ -1,0 +1,20 @@
+{
+  "name": "@osar/sdk",
+  "version": "0.1.0",
+  "description": "TypeScript client and plugin SDK for OSAR (OneSpace Agent Runtime)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}
