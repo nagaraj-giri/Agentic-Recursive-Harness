@@ -555,9 +555,12 @@ export default function App() {
       for (const th of chatThreads) {
         if (th.messages?.some((m) => m.streaming)) continue;
         const s = JSON.stringify(th);
-        if (lastSavedRef.current.get(th.id) !== s) { changed.push(th); lastSavedRef.current.set(th.id, s); }
+        if (lastSavedRef.current.get(th.id) !== s) changed.push([th, s]);
       }
-      if (changed.length) api.chatSave(changed).catch(() => {});
+      // Mark as saved only after the backend confirms, so a failed save is retried on the next change.
+      if (changed.length) api.chatSave(changed.map(([th]) => th))
+        .then(() => changed.forEach(([th, s]) => lastSavedRef.current.set(th.id, s)))
+        .catch(() => {});
     }, 600);
     return () => clearTimeout(t);
   }, [chatThreads, chatsLoaded]);

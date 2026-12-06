@@ -629,3 +629,54 @@ pub fn folder_allowed(p: &Path) -> Result<PathBuf, String> {
     }
     Ok(real)
 }
+
+#[cfg(test)]
+mod chat_tests {
+    use super::*;
+
+    fn tmp() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("arh-chat-test-{}", osar_core::new_id("t")));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn chats_survive_reopen_and_space_delete() {
+        let dir = tmp();
+        let space_id;
+        {
+            let s = Spaces::open(&dir).unwrap();
+            space_id = s.save(&json!({"name": "Temp"})).unwrap()["id"].as_str().unwrap().to_string();
+            let threads: Vec<Value> = (0..150).map(|i| json!({
+                "id": format!("chat-{i}"), "title": format!("Chat {i}"),
+                "spaceId": if i < 10 { Value::String(space_id.clone()) } else { Value::Null },
+                "messages": [{"role": "user", "text": format!("hello {i}")}],
+            })).collect();
+            assert_eq!(s.chat_upsert(&threads).unwrap(), 150);
+        }
+        // "restart": reopen the database from disk
+        let s = Spaces::open(&dir).unwrap();
+        assert_eq!(s.chat_count(), 150);
+        let all = s.chat_all().unwrap();
+        let all = all.as_array().unwrap();
+        assert_eq!(all.len(), 150);
+        assert_eq!(all.iter().filter(|t| t["spaceId"] == json!(space_id)).count(), 10);
+        let c149 = all.iter().find(|t| t["id"] == "chat-149").unwrap();
+        assert_eq!(c149["messages"][0]["text"], "hello 149");
+
+        // deleting the space keeps its chats, now in Home
+        s.delete(&space_id).unwrap();
+        let all = s.chat_all().unwrap();
+        let all = all.as_array().unwrap();
+        assert_eq!(all.len(), 150);
+        assert!(all.iter().all(|t| t["spaceId"].is_null()));
+
+        // rename + delete
+        s.chat_upsert(&[json!({"id": "chat-0", "title": "Renamed", "messages": []})]).unwrap();
+        assert_eq!(s.chat_all().unwrap().as_array().unwrap().iter().find(|t| t["id"] == "chat-0").unwrap()["title"], "Renamed");
+        assert_eq!(s.chat_delete(&["chat-0".into()]).unwrap(), 1);
+        assert_eq!(s.chat_count(), 149);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
