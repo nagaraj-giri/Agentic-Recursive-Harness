@@ -1,9 +1,20 @@
 import React, { useState } from 'react';
 import { api, on } from './api';
 import { md } from './md';
-import RightPanel, { Thumb, KIND, TYPE_LABEL } from './RightPanel';
+import RightPanel, { TopRightControls, Thumb, KIND, TYPE_LABEL } from './RightPanel';
+import { DEFAULT_PANEL_STATE } from './types';
 import Providers, { ModelMenu, useModelChoice, providerLabel } from './Providers';
 import { SpaceView, SpaceForm, SpaceIcon, spacesApi } from './Spaces';
+import { TasksPage } from './TasksPage';
+import { PluginsBundlesView, ConnectorsCatalogView, LocalEngineAdvancedCard } from './ActivepiecesPanel';
+import { ComposerPlusMenu } from './ComposerPlusMenu';
+import {
+  ComposerPalette,
+  ComposerActiveChips,
+  useComposerAssist,
+  parseLeadingSlash,
+  resolveMentionsPayload,
+} from './ComposerAssist';
 
 // Lightweight inline SVG icon wrapper to avoid external React forwardRef version conflicts
 const createIcon = (paths) => ({ className = "w-4 h-4", ...props }) => (
@@ -92,24 +103,56 @@ const Presentation = createIcon(<><path d="M2 3h20"/><path d="M21 3v11a2 2 0 0 1
 const ArrowUpDown = createIcon(<><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/></>);
 const FilterIcon = createIcon(<><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></>);
 const BadgeCheck = createIcon(<><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4"/></>);
+const CopyIcon = createIcon(<><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></>);
 
 /**
- * Custom Musaid AI Logo Icon matching the brand's warm-to-indigo interlocking ribbon mark
+ * Musaid AI Logo Icon — iconic circular robot-chat-bubble mark styled with ClickUp × Dawn gradient
  */
-const WokSpaceLogo = ({ className = "w-7 h-7" }) => (
-  <img src="logo-mark.png" alt="" aria-hidden="true" draggable={false} className={`${className} object-contain`} />
-);
+const WokSpaceLogo = ({ className = "w-8 h-8" }) => {
+  const gid = React.useId().replace(/:/g, '');
+  return (
+    <svg viewBox="0 0 64 64" fill="none" aria-hidden="true" className={className}>
+      <defs>
+        <linearGradient id={`musaid-g-${gid}`} x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#635BFF" />
+          <stop offset="38%" stopColor="#A855F7" />
+          <stop offset="74%" stopColor="#F43F82" />
+          <stop offset="100%" stopColor="#F59E0B" />
+        </linearGradient>
+      </defs>
+      <circle cx="32" cy="32" r="30" fill={`url(#musaid-g-${gid})`} />
+      <circle cx="32" cy="32" r="28.75" stroke="rgba(255,255,255,0.28)" strokeWidth="1.5" />
+      {/* Top antenna */}
+      <rect x="30.8" y="12.5" width="2.4" height="5.5" rx="1.2" fill="#FFFFFF" />
+      <circle cx="32" cy="11.2" r="2.7" fill="#FFFFFF" />
+      {/* Side ear-pieces */}
+      <rect x="13.5" y="27.2" width="3.6" height="10.2" rx="1.8" fill="#FFFFFF" />
+      <rect x="46.9" y="27.2" width="3.6" height="10.2" rx="1.8" fill="#FFFFFF" />
+      {/* Robot head + speech-bubble tail */}
+      <path
+        d="M32 17.5c9.2 0 15.8 6.4 15.8 14.5 0 8.1-6.6 14.3-15.8 14.3-1.4 0-2.8-.15-4.1-.45L22 51.2l1.6-6.9C20 41.9 16.2 37.4 16.2 32c0-8.1 6.6-14.5 15.8-14.5Z"
+        fill="#FFFFFF"
+      />
+      {/* Visor */}
+      <rect x="21.5" y="26.2" width="21" height="9.2" rx="3.2" fill={`url(#musaid-g-${gid})`} />
+      {/* Eyes */}
+      <circle cx="27.5" cy="30.8" r="2.1" fill="#FFFFFF" />
+      <circle cx="36.5" cy="30.8" r="2.1" fill="#FFFFFF" />
+      {/* Smile */}
+      <path d="M26.2 38.2h11.6a5.8 5.8 0 0 1-11.6 0Z" fill={`url(#musaid-g-${gid})`} />
+    </svg>
+  );
+};
 
-// Unified Homepage Atmospheric Canvas Style shared across all views
+// ClickUp × Dawn subtle atmospheric canvas shared across views
 const UNIFIED_CANVAS_BG = {
-  background:
-    'radial-gradient(circle at 18% 12%, rgba(254, 215, 226, 0.45) 0%, transparent 45%), radial-gradient(circle at 82% 20%, rgba(199, 210, 254, 0.55) 0%, transparent 50%), radial-gradient(circle at 50% 85%, rgba(224, 231, 255, 0.45) 0%, transparent 60%), #FAF9FE'
+  background: 'var(--m-aura)'
 };
 
 export default function App() {
   // Active primary navigation screen
   const [activeView, setActiveView] = useState('home');
-  const [viewHistory, setViewHistory] = useState(['home']);
+  const [viewHistory, setViewHistory] = useState([{ view: 'home', threadId: null, spaceId: null }]);
   const [historyIndex, setHistoryIndex] = useState(0);
 
   // User Profile State & Modal
@@ -135,19 +178,33 @@ export default function App() {
   const [editingProviderId, setEditingProviderId] = useState(null);
   const [tempApiKey, setTempApiKey] = useState('');
 
-  // Observability & Usage Timeframe
+  // Observability & Usage Timeframe (real backend data)
   const [obsTimeframe, setObsTimeframe] = useState('Week');
-  const [otelExportEnabled, setOtelExportEnabled] = useState(true);
+  const [obsUsage, setObsUsage] = useState([]);
+  const [realTraces, setRealTraces] = useState([]);
+  const [realAudit, setRealAudit] = useState(null);
+  const reloadObs = React.useCallback(() => {
+    const days = obsTimeframe === 'Day' ? 1 : obsTimeframe === 'Week' ? 7 : 30;
+    api.usage('provider', days).then((v) => setObsUsage(v?.rows || [])).catch(() => {});
+    api.traces(60).then((v) => setRealTraces(v || [])).catch(() => {});
+    api.audit(50).then((v) => setRealAudit(v || null)).catch(() => {});
+  }, [obsTimeframe]);
+  React.useEffect(() => {
+    if (activeView === 'settings' && settingsTab === 'observability') reloadObs();
+  }, [activeView, settingsTab, reloadObs]);
 
-  // Core Harness Markdown Files
+  // Core Harness Markdown Files (persisted on disk via core_files_get / core_file_save)
   const [activeCoreFile, setActiveCoreFile] = useState('user.md');
   const [coreSavedNotice, setCoreSavedNotice] = useState(false);
   const [coreFiles, setCoreFiles] = useState({
-    'user.md': `# user.md — User Context & Preferences\n\n- **Name:** Raju\n- **Location:** Dubai, United Arab Emirates (GST / UTC+4)\n- **Primary Focus:** Tech & Data roles in MENA (Keeta, Talabat, Careem, Emirates)\n- **Communication Style:** Direct, structured bullet points, metric-driven.\n- **Default Currency:** AED (United Arab Emirates Dirham)`,
-    'soul.md': `# soul.md — Musaid AI Persona & Tone\n\n- **Identity:** Musaid AI — Your proactive coworker at your desk.\n- **Voice:** Encouraging, sharp, pragmatic, and high-energy without fluff.\n- **Behavior:** Anticipate follow-up actions (e.g., offering to sync plans to Tasks or Sheets).\n- **Boundaries:** Never fabricate metrics or URLs; ask before executing external actions when Approval is set to "Ask First".`,
-    'memory.md': `# memory.md — Persistent Long-Term Memory\n\n- [2026-11-25] Applied to Keeta for Data Analyst role in Dubai.\n- [2026-11-26] Interview scheduled with Talabat for Business Analyst.\n- [2026-11-27] Shortlisted at Careem for Product Analyst.\n- [Preference] Keep resumes strictly 1-2 pages and ATS keyword optimized.`,
-    'agent.md': `# agent.md — Harness Execution & Tool Rules\n\n- **Primary Reasoning Model:** Opus 5.5 (Default Effort: Medium)\n- **Browser Copilot:** Use Built-in Browser context before querying external search.\n- **Artifact Generation:** Automatically create interactive Artifacts for reports, roadmaps, and dashboards.\n- **Telemetry:** Emit OpenTelemetry (OTel) spans for every tool call and token batch.`
+    'user.md': '',
+    'soul.md': '',
+    'memory.md': '',
+    'agent.md': '',
   });
+  React.useEffect(() => {
+    api.coreFilesGet().then((v) => { if (v && typeof v === 'object') setCoreFiles((prev) => ({ ...prev, ...v })); }).catch(() => {});
+  }, []);
 
   // Dynamic time-based greeting
   const [dynamicGreeting, setDynamicGreeting] = useState({
@@ -222,9 +279,9 @@ export default function App() {
   const handleNotificationAction = (notif) => {
     setAgentNotifications((prev) => prev.map((n) => (n.id === notif.id ? { ...n, unread: false } : n)));
     setIsNotificationsOpen(false);
-    if (notif.threadId && chatThreads.some((t) => t.id === notif.threadId)) { setActiveChatThreadId(notif.threadId); navigateTo('ai-chat'); return; }
+    if (notif.threadId && chatThreads.some((t) => t.id === notif.threadId)) { setActiveChatThreadId(notif.threadId); navigateTo('ai-chat', { threadId: notif.threadId }); return; }
     if (notif.output) { openOutput(notif.output); return; }
-    if (notif.jobId) { setPanelMode('overview'); setIsRightSidebarOpen(true); return; }
+    if (notif.jobId) { openPaneMode('overview'); return; }
     if (notif.targetView) navigateTo(notif.targetView);
   };
 
@@ -242,6 +299,7 @@ export default function App() {
   // Home Prompt Bar states
   const [activePromptTab, setActivePromptTab] = useState('Ask Anything');
   const [promptInput, setPromptInput] = useState('');
+  React.useEffect(() => { autoResizeTextarea(homeInputRef.current, 240); }, [promptInput]);
 
   // Artifacts View states
   const [artifactsList, setArtifactsList] = useState([
@@ -266,13 +324,35 @@ export default function App() {
 
   // Scheduled Jobs states
   const [schedulePrompt, setSchedulePrompt] = useState('');
-  const [scheduledJobs, setScheduledJobs] = useState([
-    { id: 'sch-1', title: 'Scan Dubai AI & Data roles on LinkedIn', schedule: 'Daily · 9:00 AM', source: 'LinkedIn Copilot', status: 'Active', lastRun: '2h ago' },
-    { id: 'sch-2', title: 'Summarize UAE tech market newsletter', schedule: 'Every Mon · 8:30 AM', source: 'Gmail Digest', status: 'Active', lastRun: '2d ago' },
-    { id: 'sch-3', title: 'Sync application statuses to Career Sheets', schedule: 'Daily · 6:00 PM', source: 'Sheets Automation', status: 'Paused', lastRun: 'Yesterday' },
-  ]);
+  const [scheduledJobs, setScheduledJobs] = useState([]);
+  const [proactiveItems, setProactiveItems] = useState([]);
+  const [proactiveCfg, setProactiveCfg] = useState(null);
+  const [proactiveScanning, setProactiveScanning] = useState(false);
+  const localTz = () => { const tz = -new Date().getTimezoneOffset(); return (tz >= 0 ? '+' : '') + tz; };
+  const reloadProactive = React.useCallback(() => {
+    api.proactiveList('pending', 50).then((v) => setProactiveItems(v || [])).catch(() => {});
+    api.proactiveConfigGet().then((v) => v && setProactiveCfg(v)).catch(() => {});
+  }, []);
+  const reloadSchedules = React.useCallback(() => { api.scheduleList().then((v) => setScheduledJobs(v || [])).catch(() => {}); reloadProactive(); }, [reloadProactive]);
+  React.useEffect(() => {
+    reloadSchedules();
+    const subs = [
+      on('schedule://run', () => reloadSchedules()),
+      on('osar://job', () => reloadSchedules()),
+      on('proactive://new', (p) => {
+        reloadProactive();
+        if (p?.title) notify({ key: 'pro-' + p.id, type: 'scheduled', badge: 'Proactive', title: p.title, detail: 'Open Scheduled → Proactive Inbox to approve or dismiss.', targetView: 'scheduled' });
+      }),
+    ];
+    const t = setInterval(reloadSchedules, 20000);
+    return () => { clearInterval(t); subs.forEach((p) => p.then((f) => f())); };
+  }, [reloadSchedules, reloadProactive]);
+  const ruleLabel = (r) => { const p = String(r || '').split(/\s+/); if (p[0] === 'every') return `Every ${p[1]} min`; if (p[0] === 'daily') return `Daily · ${p[1]}`; return r; };
+  const fmtWhen = (ms) => (ms ? new Date(ms).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 
   // Plugin Marketplace states
+  const [pluginsTab, setPluginsTab] = useState('plugins');
+  const [showMcpDrawer, setShowMcpDrawer] = useState(false);
   const [marketplaceTab, setMarketplaceTab] = useState('All');
   const [pluginSearchQuery, setPluginSearchQuery] = useState('');
   const [pluginSortBy, setPluginSortBy] = useState('popular');
@@ -283,6 +363,27 @@ export default function App() {
   const [customPluginName, setCustomPluginName] = useState('');
   const [customPluginDesc, setCustomPluginDesc] = useState('');
   const [customPluginCategory, setCustomPluginCategory] = useState('Connectors');
+  // Real MCP 2.0 servers & neural tool discovery
+  const [mcpServers, setMcpServers] = useState([]);
+  const [mcpDiscoverQ, setMcpDiscoverQ] = useState('');
+  const [mcpDiscoverRes, setMcpDiscoverRes] = useState(null);
+  const [mcpBusy, setMcpBusy] = useState(false);
+  const [mcpForm, setMcpForm] = useState({ name: '', transport: 'http', url: '', command: '', args: '', clientId: '', scope: '' });
+  const [arhMcpInfo, setArhMcpInfo] = useState(null);
+  const [mcpCopied, setMcpCopied] = useState(false);
+  const [trajStats, setTrajStats] = useState(null);
+  const [embedderStatus, setEmbedderStatus] = useState(null);
+  const [trajExportMsg, setTrajExportMsg] = useState('');
+  const reloadMcp = React.useCallback(() => {
+    api.mcpList().then((v) => setMcpServers(v || [])).catch(() => {});
+    api.tools().then((v) => setRealTools(v || [])).catch(() => {});
+    api.arhMcpServerInfo().then((v) => setArhMcpInfo(v)).catch(() => {});
+  }, []);
+  const reloadTrainingAndEmbedder = React.useCallback(() => {
+    api.trajectoryStats().then((v) => setTrajStats(v)).catch(() => {});
+    api.memEmbedderStatus().then((v) => setEmbedderStatus(v)).catch(() => {});
+  }, []);
+  React.useEffect(() => { reloadMcp(); reloadTrainingAndEmbedder(); }, [reloadMcp, reloadTrainingAndEmbedder]);
   const pluginsPerPage = 10;
 
   const [marketplaceItems, setMarketplaceItems] = useState([
@@ -348,38 +449,131 @@ export default function App() {
   const [modelChoice, setModelChoice] = useModelChoice();
   const selectedModel = modelChoice ? modelChoice.model : 'Automatic';
   const [selectedEffort, setSelectedEffort] = useState('Medium');
-  const [approvalMode, setApprovalMode] = useState('Auto');
+  const [approvalMode, setApprovalMode] = useState('Ask First');
+  React.useEffect(() => { api.policyGet().then((v) => { if (v?.mode) setApprovalMode(v.mode); }).catch(() => {}); }, []);
+  const chooseApprovalMode = (m) => { setApprovalMode(m); api.policySetMode(m).catch(() => {}); };
   const [openControlMenu, setOpenControlMenu] = useState(null);
+  const [researchEnabled, setResearchEnabled] = useState(false);
+  const [memoryEnabled, setMemoryEnabled] = useState(true);
+  const [designSystem, setDesignSystem] = useState(null);
+  const [attachedFiles, setAttachedFiles] = useState([]);
+  const [copiedMsgId, setCopiedMsgId] = useState(null);
+  const copyMessage = (id, text) => {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    navigator.clipboard?.writeText(clean).catch(() => {});
+    setCopiedMsgId(id);
+    setTimeout(() => setCopiedMsgId((cur) => (cur === id ? null : cur)), 1500);
+  };
+  const attachLocalFiles = async (files) => {
+    const items = await Promise.all(files.map(async (f) => {
+      let text = '';
+      if (f.size < 200_000 && (!f.type || f.type.startsWith('text/') || /\.(md|txt|json|ts|tsx|js|jsx|py|rs|css|html|csv|yml|yaml|toml)$/i.test(f.name))) {
+        try { text = await f.text(); } catch {}
+      }
+      return { name: f.name, size: f.size, text };
+    }));
+    setAttachedFiles((prev) => [...prev, ...items]);
+  };
   // Spaces (real, stored in ARH's local database)
   const [spacesList, setSpacesList] = useState([]);
   const [openSpaceId, setOpenSpaceId] = useState(null);
   const [isNewSpaceOpen, setIsNewSpaceOpen] = useState(false);
-  const reloadSpaces = () => spacesApi.list().then(setSpacesList).catch(() => {});
-  React.useEffect(() => { reloadSpaces(); }, []);
-  const openSpace = (id) => { setOpenSpaceId(id); navigateTo('space'); };
+  const [spacesLoaded, setSpacesLoaded] = useState(false);
+  const reloadSpaces = () => spacesApi.list().then((v) => { setSpacesList(v || []); setSpacesLoaded(true); return v || []; }).catch(() => []);
+  // Keep the sidebar in step with the database: any create/edit/delete (from UI, chat or tests) and on window focus.
+  React.useEffect(() => {
+    reloadSpaces();
+    const un = on('space://list', () => reloadSpaces());
+    const onFocus = () => reloadSpaces();
+    window.addEventListener('focus', onFocus);
+    return () => { un.then((f) => f()); window.removeEventListener('focus', onFocus); };
+  }, []);
+  const openSpace = (id) => {
+    // Re-check before opening: a stale sidebar entry must not lead to a dead page.
+    reloadSpaces().then((list) => {
+      if (list.some((s) => s.id === id)) { setOpenSpaceId(id); resetDraftPanel(); navigateTo('space', { spaceId: id }); }
+      else { setOpenSpaceId(null); resetDraftPanel(); navigateTo('home', { spaceId: null, threadId: null }); }
+    });
+  };
 
   // Real chat threads, persisted locally (no demo content).
-  const [chatThreads, setChatThreads] = useState(() => {
-    try {
-      const v = JSON.parse(localStorage.getItem('arh.threads.v3') || '[]');
-      return Array.isArray(v) ? v.map((t) => ({ ...t, messages: (t.messages || []).map((m) => ({ ...m, streaming: false })) })) : [];
-    } catch { return []; }
-  });
-  const [activeChatThreadId, setActiveChatThreadId] = useState(() => {
-    try { return localStorage.getItem('arh.thread.active') || null; } catch { return null; }
-  });
-  const [expandedThinkingIds, setExpandedThinkingIds] = useState({});
+  const [chatThreads, setChatThreads] = useState([]);
+  const [chatsLoaded, setChatsLoaded] = useState(false);
+  const lastSavedRef = React.useRef(new Map());
+  // Load chats from the database; migrate old localStorage threads once.
   React.useEffect(() => {
+    let alive = true;
+    (async () => {
+      let rows = [];
+      try { rows = (await api.chatLoadAll()) || []; } catch { rows = []; }
+      let legacy = [];
+      try { const v = JSON.parse(localStorage.getItem('arh.threads.v3') || '[]'); legacy = Array.isArray(v) ? v : []; } catch { legacy = []; }
+      if (rows.length === 0 && legacy.length) {
+        try { await api.chatSave(legacy); rows = legacy; localStorage.removeItem('arh.threads.v3'); } catch { rows = legacy; }
+      } else if (legacy.length) { try { localStorage.removeItem('arh.threads.v3'); } catch {} }
+      if (!alive) return;
+      const clean = rows.map((t) => ({ ...t, messages: (t.messages || []).map((m) => ({ ...m, streaming: false })) }));
+      clean.forEach((t) => lastSavedRef.current.set(t.id, JSON.stringify(t)));
+      setChatThreads(clean);
+      setChatsLoaded(true);
+    })();
+    return () => { alive = false; };
+  }, []);
+  const [activeChatThreadId, setActiveChatThreadId] = useState(null);
+  const [expandedThinkingIds, setExpandedThinkingIds] = useState({});
+  const [expandedUserMsgIds, setExpandedUserMsgIds] = useState({});
+  const chatInputRef = React.useRef(null);
+  const homeInputRef = React.useRef(null);
+  const autoResizeTextarea = (el, maxH = 220) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
+  };
+  React.useEffect(() => { autoResizeTextarea(chatInputRef.current, 220); }, [chatInput]);
+  const homeAssist = useComposerAssist({
+    text: promptInput,
+    setText: setPromptInput,
+    inputRef: homeInputRef,
+    onEnableResearch: () => setResearchEnabled(true),
+  });
+  const chatAssist = useComposerAssist({
+    text: chatInput,
+    setText: setChatInput,
+    inputRef: chatInputRef,
+    onEnableResearch: () => setResearchEnabled(true),
+  });
+  React.useEffect(() => {
+    try { localStorage.setItem('arh.thread.active', activeChatThreadId || ''); } catch {}
+    chatAssist.setTrigger(null);
+  }, [activeChatThreadId]);
+  // Debounced save of only the threads that changed (never before the first load, never mid-stream).
+  React.useEffect(() => {
+    if (!chatsLoaded) return;
     const t = setTimeout(() => {
-      try {
-        localStorage.setItem('arh.threads.v3', JSON.stringify(chatThreads.slice(0, 100)));
-        localStorage.setItem('arh.thread.active', activeChatThreadId || '');
-      } catch { /* storage full: keep working in memory */ }
-    }, 400);
+      const changed = [];
+      for (const th of chatThreads) {
+        if (th.messages?.some((m) => m.streaming)) continue;
+        const s = JSON.stringify(th);
+        if (lastSavedRef.current.get(th.id) !== s) { changed.push(th); lastSavedRef.current.set(th.id, s); }
+      }
+      if (changed.length) api.chatSave(changed).catch(() => {});
+    }, 600);
     return () => clearTimeout(t);
-  }, [chatThreads, activeChatThreadId]);
+  }, [chatThreads, chatsLoaded]);
+
+  // A Space was deleted (here, elsewhere or by a test): its chats fall back to Home instead of pointing at nothing.
+  React.useEffect(() => {
+    if (!spacesLoaded) return; // never unlink before the real list has loaded
+    const ids = new Set(spacesList.map((s) => s.id));
+    if (chatThreads.some((t) => t.spaceId && !ids.has(t.spaceId))) {
+      setChatThreads((prev) => prev.map((t) => t.spaceId && !ids.has(t.spaceId) ? { ...t, spaceId: null } : t));
+    }
+    if (openSpaceId && !ids.has(openSpaceId)) { setOpenSpaceId(null); if (activeView === 'space') navigateTo('home', { spaceId: null, threadId: null }); }
+  }, [spacesList, spacesLoaded]);
 
   const activeChatThread = chatThreads.find((t) => t.id === activeChatThreadId) || null;
+  const effectiveThread = activeView === 'ai-chat' ? activeChatThread : null;
   const chatMessages = activeChatThread?.messages || [];
 
   // Projects states
@@ -431,16 +625,131 @@ export default function App() {
     { id: 5, name: 'Project_Report.pptx', type: 'PPTX', modified: '5 days ago', size: '4.1 MB', iconColor: 'text-orange-500' },
   ]);
 
-  // Right Sidebar (Built-in Browser & Context) states
-  const [panelMode, setPanelMode] = useState(() => { try { return localStorage.getItem('arh.panel.mode2') === 'browser' ? 'browser' : 'overview'; } catch { return 'overview'; } });
-  const [panelViewing, setPanelViewing] = useState(null);
-  React.useEffect(() => { try { localStorage.setItem('arh.panel.mode2', panelMode === 'viewer' ? 'overview' : panelMode); } catch {} }, [panelMode]);
-  // Right rail: each icon opens the panel in its mode; clicking the active icon closes the panel.
-  const togglePanel = (mode) => {
-    if (isRightSidebarOpen && (panelMode === mode || (mode === 'overview' && panelMode === 'viewer'))) { setIsRightSidebarOpen(false); return; }
-    setPanelMode(mode); setIsRightSidebarOpen(true);
+  // Right Sidebar (Antigravity 2.0 Auxiliary Pane) states — per-chat scoped + clean New Chat draft
+  const [draftPanelState, setDraftPanelState] = useState(() => ({ ...DEFAULT_PANEL_STATE }));
+  const [draftSideQuestions, setDraftSideQuestions] = useState([]);
+  const [draftModifiedFiles, setDraftModifiedFiles] = useState([]);
+  const [draftSessionKey, setDraftSessionKey] = useState(0);
+  const draftSessionRef = React.useRef(draftSessionKey);
+  draftSessionRef.current = draftSessionKey;
+  const [pendingBrowserNav, setPendingBrowserNav] = useState({ sessionKey: '', url: '' });
+  const [isRightPaneExpanded, setIsRightPaneExpanded] = useState(false);
+  const [topOverlayOpen, setTopOverlayOpen] = useState(false);
+  const [rightOverlayOpen, setRightOverlayOpen] = useState(false);
+  const [composerOverlayOpen, setComposerOverlayOpen] = useState(false);
+  const [spaceOverlayOpen, setSpaceOverlayOpen] = useState(false);
+  const [showArchivedChats, setShowArchivedChats] = useState(false);
+
+  const activeSessionKey = effectiveThread ? effectiveThread.id : `draft-${draftSessionKey}`;
+  const activePanelState = effectiveThread
+    ? { ...DEFAULT_PANEL_STATE, ...(effectiveThread.panelState || {}) }
+    : draftPanelState;
+  const activeModifiedFiles = effectiveThread
+    ? (effectiveThread.context?.modifiedFiles || [])
+    : draftModifiedFiles;
+  const activeSideQuestions = effectiveThread
+    ? (effectiveThread.context?.sideQuestions || [])
+    : draftSideQuestions;
+
+  const resetDraftPanel = React.useCallback(() => {
+    setDraftPanelState({ ...DEFAULT_PANEL_STATE });
+    setDraftSideQuestions([]);
+    setDraftModifiedFiles([]);
+    setDraftSessionKey((k) => k + 1);
+    setPendingBrowserNav({ sessionKey: '', url: '' });
+  }, []);
+
+  const patchPanelState = React.useCallback((patchOrFn, targetThreadId = effectiveThread?.id || null, targetDraftKey = draftSessionRef.current) => {
+    if (targetThreadId) {
+      setChatThreads((prev) => prev.map((th) => {
+        if (th.id !== targetThreadId) return th;
+        const cur = { ...DEFAULT_PANEL_STATE, ...(th.panelState || {}) };
+        const nextPatch = typeof patchOrFn === 'function' ? patchOrFn(cur) : patchOrFn;
+        return { ...th, panelState: { ...cur, ...nextPatch } };
+      }));
+    } else {
+      if (targetDraftKey !== undefined && targetDraftKey !== null && targetDraftKey !== draftSessionRef.current) return;
+      setDraftPanelState((prev) => {
+        const nextPatch = typeof patchOrFn === 'function' ? patchOrFn(prev) : patchOrFn;
+        return { ...prev, ...nextPatch };
+      });
+    }
+  }, [effectiveThread?.id]);
+
+  const openPaneMode = (mode) => { patchPanelState({ mode }); setIsRightSidebarOpen(true); };
+  const openReviewFile = (path) => { patchPanelState({ mode: 'review', selectedDiffPath: path || null }); setIsRightSidebarOpen(true); };
+  const openBrowserUrl = (url) => {
+    const sk = effectiveThread ? effectiveThread.id : `draft-${draftSessionKey}`;
+    patchPanelState({ mode: 'browser', browserUrl: url, browserOpen: true });
+    setPendingBrowserNav({ sessionKey: sk, url });
+    setIsRightSidebarOpen(true);
   };
-  const openOutput = (item) => { setPanelViewing(item); setPanelMode('viewer'); setIsRightSidebarOpen(true); };
+  const openOutput = (item) => { patchPanelState({ viewing: item, mode: 'viewer' }); setIsRightSidebarOpen(true); };
+  const openLocalFile = (localPath) => {
+    const file = String(localPath || '').split(/[\\/]/).filter(Boolean).pop() || localPath;
+    patchPanelState({ viewing: { localPath, file }, mode: 'viewer' });
+    setIsRightSidebarOpen(true);
+  };
+
+  const addSideQuestion = React.useCallback((item, targetThreadId = effectiveThread?.id || null, targetDraftKey = draftSessionRef.current) => {
+    if (targetThreadId) {
+      setChatThreads((prev) => prev.map((th) => {
+        if (th.id !== targetThreadId) return th;
+        const ctx = { ...(th.context || {}) };
+        ctx.sideQuestions = [...(ctx.sideQuestions || []), item].slice(-50);
+        return { ...th, context: ctx };
+      }));
+    } else {
+      if (targetDraftKey !== undefined && targetDraftKey !== null && targetDraftKey !== draftSessionRef.current) return;
+      setDraftSideQuestions((prev) => [...prev, item].slice(-50));
+    }
+  }, [effectiveThread?.id]);
+
+  const clearSideQuestions = React.useCallback(() => {
+    const tid = effectiveThread?.id || null;
+    if (tid) {
+      setChatThreads((prev) => prev.map((th) => (
+        th.id !== tid ? th : { ...th, context: { ...(th.context || {}), sideQuestions: [] } }
+      )));
+    } else {
+      setDraftSideQuestions([]);
+    }
+  }, [effectiveThread?.id]);
+
+  const clearModifiedFiles = React.useCallback(() => {
+    const tid = effectiveThread?.id || null;
+    if (tid) {
+      api.modifiedFilesClear(tid).catch(() => {});
+      setChatThreads((prev) => prev.map((th) => (
+        th.id !== tid ? th : { ...th, context: { ...(th.context || {}), modifiedFiles: [] } }
+      )));
+      patchPanelState({ selectedDiffPath: null }, tid);
+    } else {
+      setDraftModifiedFiles([]);
+      patchPanelState({ selectedDiffPath: null }, null);
+    }
+  }, [effectiveThread?.id, patchPanelState]);
+
+  React.useEffect(() => {
+    const tid = effectiveThread?.id || null;
+    if (!tid) return;
+    api.modifiedFilesList(tid).then((list) => {
+      if (!Array.isArray(list) || !list.length) return;
+      setChatThreads((prev) => prev.map((th) => {
+        if (th.id !== tid) return th;
+        const ctx = { ...(th.context || {}) };
+        const existing = ctx.modifiedFiles || [];
+        const byPath = new Map(existing.map((e) => [e.path, e]));
+        for (const e of list) {
+          const prevEntry = byPath.get(e.path);
+          if (!prevEntry || (e.updated_at || 0) >= (prevEntry.updated_at || 0)) byPath.set(e.path, e);
+        }
+        ctx.modifiedFiles = Array.from(byPath.values()).sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0)).slice(0, 50);
+        return { ...th, context: ctx };
+      }));
+    }).catch(() => {});
+  }, [effectiveThread?.id]);
+
   const [accordionOpen, setAccordionOpen] = useState({
     context: false,
     local: false,
@@ -458,8 +767,9 @@ export default function App() {
   // The chat must stay usable: the panel never takes more than what leaves ~440px for the centre.
   const [winW, setWinW] = useState(() => window.innerWidth);
   React.useEffect(() => { const f = () => setWinW(window.innerWidth); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []);
-  const panelMax = Math.max(300, winW - (isSidebarCollapsed ? 56 : 224) - 44 - 8 - 440);
-  const panelW = Math.min(rightPanelWidth, panelMax);
+  const panelMax = Math.max(300, winW - (isSidebarCollapsed ? 56 : 224) - 8 - 420);
+  const expandedPanelW = Math.max(panelMax, Math.min(Math.round(winW * 0.56), Math.max(360, winW - (isSidebarCollapsed ? 56 : 224) - 8 - 300)));
+  const panelW = isRightPaneExpanded ? expandedPanelW : Math.min(rightPanelWidth, panelMax);
   const panelMaxRef = React.useRef(panelMax);
   panelMaxRef.current = panelMax;
   // Real backend data for the right panel / session context
@@ -470,10 +780,20 @@ export default function App() {
   const [realTools, setRealTools] = useState([]);
 
   // Navigation Helper with History
-  const navigateTo = (view) => {
-    if (view === activeView) return;
+  const navigateTo = (view, opts = {}) => {
+    const nextThreadId = opts && 'threadId' in opts
+      ? opts.threadId
+      : (view === 'ai-chat' ? activeChatThreadId : null);
+    const nextSpaceId = opts && 'spaceId' in opts
+      ? opts.spaceId
+      : (view === 'space' ? openSpaceId : null);
+    const cur = viewHistory[historyIndex] || { view: activeView, threadId: activeChatThreadId, spaceId: openSpaceId };
+    if (cur.view === view && cur.threadId === nextThreadId && cur.spaceId === nextSpaceId) {
+      setIsMobileSidebarOpen(false);
+      return;
+    }
     const nextHistory = viewHistory.slice(0, historyIndex + 1);
-    nextHistory.push(view);
+    nextHistory.push({ view, threadId: nextThreadId, spaceId: nextSpaceId });
     setViewHistory(nextHistory);
     setHistoryIndex(nextHistory.length - 1);
     setActiveView(view);
@@ -542,9 +862,43 @@ export default function App() {
         add('updated', c.updated, (m) => m.text);
       } else if (c.kind === 'reasoning') {
         ctx.turn = { ...(ctx.turn || {}), verified: c.verified, changed: c.changed, checks: c.checks };
+      } else if (c.kind === 'skills') {
+        add('skills', c.skills);
+      } else if (c.kind === 'modified_file' && c.entry) {
+        ctx.modifiedFiles = [c.entry, ...(ctx.modifiedFiles || []).filter((x) => x.path !== c.entry.path)].slice(0, 50);
       }
       return { ...th, context: ctx };
     }))));
+    unsubs.push(on('files://changed', (payload) => {
+      const files = Array.isArray(payload) ? payload : (Array.isArray(payload?.files) ? payload.files : []);
+      const chatId = Array.isArray(payload) ? null : (payload?.chat_id || null);
+      const jobId = Array.isArray(payload) ? null : (payload?.job_id || null);
+      const entry = Array.isArray(payload) ? null : (payload?.entry || null);
+      if (chatId) {
+        setChatThreads((prev) => prev.map((th) => {
+          if (th.id !== chatId) return th;
+          const ctx = { ...(th.context || {}) };
+          if (entry) ctx.modifiedFiles = [entry, ...(ctx.modifiedFiles || []).filter((x) => x.path !== entry.path)].slice(0, 50);
+          else ctx.modifiedFiles = files;
+          return { ...th, context: ctx };
+        }));
+        return;
+      }
+      if (jobId) {
+        setChatThreads((prev) => prev.map((th) => {
+          if (!(th.jobIds || []).includes(jobId)) return th;
+          const ctx = { ...(th.context || {}) };
+          if (entry) ctx.modifiedFiles = [entry, ...(ctx.modifiedFiles || []).filter((x) => x.path !== entry.path)].slice(0, 50);
+          else ctx.modifiedFiles = files.filter((f) => f.job_id === jobId);
+          return { ...th, context: ctx };
+        }));
+        return;
+      }
+      if (!Array.isArray(payload) && payload?.chat_id === null && files.length === 0) {
+        setDraftModifiedFiles([]);
+        setChatThreads((prev) => prev.map((th) => ({ ...th, context: { ...(th.context || {}), modifiedFiles: [] } })));
+      }
+    }));
     // Agent-task activity feeds the Context ledger of the chat that started the task.
     unsubs.push(on('osar://event', (e) => {
       if (e?.kind !== 'agent.step' || !e.job_id || !e.data?.tool) return;
@@ -560,7 +914,9 @@ export default function App() {
         return { ...th, context: ctx };
       }));
     }));
-    unsubs.push(on('chat://error', ({ chat_id, error }) => patchLastAi(chat_id, (m) => ({ ...m, streaming: false, realText: (m.realText || '') + `\n\n*Error: ${error}*` }))));
+    unsubs.push(on('chat://error', ({ chat_id, error }) => patchLastAi(chat_id, (m) => ({ ...m, streaming: false, isError: true, realText: (m.realText || '') + `\n\n*Error: ${error}*` }))));
+    // Harness actions the reply needs from the user (e.g. "this needs a Space").
+    unsubs.push(on('chat://action', ({ chat_id, kind, intent }) => patchLastAi(chat_id, (m) => ({ ...m, action: { kind, intent } }))));
     api.providers().then((v) => {
       setLlmProviders(v.providers.map((p) => ({
         id: p.id, name: p.id,
@@ -660,7 +1016,7 @@ export default function App() {
   React.useEffect(() => {
     const onMove = (e) => {
       if (!resizingRef.current) return;
-      setRightPanelWidth(Math.min(panelMaxRef.current, Math.max(300, window.innerWidth - 44 - e.clientX)));
+      setRightPanelWidth(Math.min(panelMaxRef.current, Math.max(300, window.innerWidth - e.clientX)));
     };
     const onUp = () => { resizingRef.current = false; document.body.style.cursor = ''; document.body.style.userSelect = ''; };
     window.addEventListener('mousemove', onMove);
@@ -668,11 +1024,46 @@ export default function App() {
     return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
   }, []);
 
+  const applyHistoryEntry = (entry) => {
+    if (!entry) return;
+    if (typeof entry === 'string') {
+      setActiveView(entry);
+      return;
+    }
+    if (entry.view === 'ai-chat') {
+      if (entry.threadId && chatThreads.some((t) => t.id === entry.threadId)) {
+        setActiveChatThreadId(entry.threadId);
+        setActiveView('ai-chat');
+      } else {
+        setActiveChatThreadId(null);
+        resetDraftPanel();
+        setActiveView('home');
+      }
+      return;
+    }
+    if (entry.view === 'space') {
+      if (entry.spaceId && spacesList.some((s) => s.id === entry.spaceId)) {
+        setOpenSpaceId(entry.spaceId);
+        resetDraftPanel();
+        setActiveView('space');
+      } else {
+        setOpenSpaceId(null);
+        resetDraftPanel();
+        setActiveView('home');
+      }
+      return;
+    }
+    if (entry.view === 'home') {
+      setActiveChatThreadId(null);
+    }
+    setActiveView(entry.view);
+  };
+
   const handleBack = () => {
     if (historyIndex > 0) {
       const prevIdx = historyIndex - 1;
       setHistoryIndex(prevIdx);
-      setActiveView(viewHistory[prevIdx]);
+      applyHistoryEntry(viewHistory[prevIdx]);
     }
   };
 
@@ -680,56 +1071,354 @@ export default function App() {
     if (historyIndex < viewHistory.length - 1) {
       const nextIdx = historyIndex + 1;
       setHistoryIndex(nextIdx);
-      setActiveView(viewHistory[nextIdx]);
+      applyHistoryEntry(viewHistory[nextIdx]);
     }
   };
 
+  const renderPlusMenu = (placement = 'bottom', overrides = {}) => (
+    <ComposerPlusMenu
+      placement={placement}
+      onOpenChange={setComposerOverlayOpen}
+      onUploadFiles={overrides.onUploadFiles || attachLocalFiles}
+      onAddFolder={overrides.onAddFolder || (() => navigateTo('files'))}
+      onRecordSkill={() => {
+        setCustomPluginCategory('Skills');
+        setIsAddPluginModalOpen(true);
+        navigateTo('plugins');
+      }}
+      designSystem={designSystem}
+      onSelectDesignSystem={setDesignSystem}
+      plugins={marketplaceItems}
+      pluginWarningCount={agentNotifications.filter((n) => n.requiresApproval && n.unread).length}
+      onTogglePlugin={togglePluginInstall}
+      onOpenPlugins={() => navigateTo('plugins')}
+      researchEnabled={researchEnabled}
+      onToggleResearch={() => setResearchEnabled((v) => !v)}
+      memoryEnabled={memoryEnabled}
+      onToggleMemory={() => setMemoryEnabled((v) => !v)}
+    />
+  );
+
+  // ---- Agent mode: send the message as an agent job (plan -> work -> QA) with live progress, inline approvals and questions ----
+  const [agentMode, setAgentMode] = useState(false);
+  const [replyDrafts, setReplyDrafts] = useState({});
+  React.useEffect(() => {
+    const patchJob = (jobId, fn) => setChatThreads((prev) => prev.map((th) => {
+      if (!(th.jobIds || []).includes(jobId)) return th;
+      return { ...th, messages: th.messages.map((m) => (m.agentJob && m.agentJob.id === jobId ? { ...m, ...fn(m) } : m)) };
+    }));
+    const addStep = (m, text) => ({ agentJob: { ...m.agentJob, steps: [...(m.agentJob.steps || []), text].slice(-40) } });
+    const un = on('osar://event', async (e) => {
+      if (!e?.job_id) return;
+      const id = e.job_id; const d = e.data || {};
+      if (e.kind === 'job.planned') patchJob(id, (m) => ({ ...addStep(m, d.phases ? 'Plan: ' + d.phases.join(' → ') : 'Planned'), agentJob: { ...addStep(m, d.phases ? 'Plan: ' + d.phases.join(' → ') : 'Planned').agentJob, status: 'running' } }));
+      else if (e.kind === 'phase.started') patchJob(id, (m) => addStep(m, 'Phase: ' + (d.name || '')));
+      else if (e.kind === 'agent.step') patchJob(id, (m) => addStep(m, (d.thought || '') + (d.tool ? ` [${d.tool}]` : '')));
+      else if (e.kind === 'qa.failed') patchJob(id, (m) => addStep(m, 'QA sent the work back for fixes'));
+      else if (e.kind === 'approval.requested') {
+        const list = await api.approvals('pending').catch(() => []);
+        patchJob(id, (m) => ({ agentJob: { ...m.agentJob, status: 'waiting', approvals: (list || []).filter((a) => a.job_id === id) } }));
+      } else if (e.kind === 'job.waiting') patchJob(id, (m) => ({ agentJob: { ...m.agentJob, status: 'waiting', question: d.question || 'The agent needs your answer.' } }));
+      else if (e.kind === 'job.done' || e.kind === 'job.failed' || e.kind === 'job.cancelled') {
+        const v = await api.jobView(id).catch(() => null);
+        const result = v?.job?.result || d.error || '';
+        const status = e.kind === 'job.done' ? 'done' : e.kind === 'job.failed' ? 'failed' : 'cancelled';
+        patchJob(id, (m) => ({ streaming: false, isError: status === 'failed', realText: result || (status === 'cancelled' ? 'Cancelled.' : 'Done.'), agentJob: { ...m.agentJob, status, approvals: [], question: null, files: v?.files || [] } }));
+      }
+    });
+    return () => { un.then((f) => f()); };
+  }, []);
+  const decideInline = async (jobId, a, approve) => {
+    try { await api.decide(a.id, approve); } catch (err) { alert(String(err)); return; }
+    setChatThreads((prev) => prev.map((th) => ({ ...th, messages: th.messages.map((m) => m.agentJob && m.agentJob.id === jobId
+      ? { ...m, agentJob: { ...m.agentJob, status: 'running', approvals: (m.agentJob.approvals || []).filter((x) => x.id !== a.id) } } : m) })));
+  };
+  const answerInline = async (jobId) => {
+    const text = (replyDrafts[jobId] || '').trim(); if (!text) return;
+    try { await api.replyJob(jobId, text); } catch (err) { alert(String(err)); return; }
+    setReplyDrafts((p) => ({ ...p, [jobId]: '' }));
+    setChatThreads((prev) => prev.map((th) => ({ ...th, messages: th.messages.map((m) => m.agentJob && m.agentJob.id === jobId
+      ? { ...m, agentJob: { ...m.agentJob, status: 'running', question: null } } : m) })));
+  };
+  const renderAgentJob = (msg) => {
+    const j = msg.agentJob; if (!j) return null;
+    const live = j.status === 'planning' || j.status === 'running' || j.status === 'waiting';
+    return (
+      <div className="rounded-xl border border-[#e6e7f0] bg-white p-3.5 space-y-2.5 shadow-2xs" data-agent-job={j.id || ''}>
+        <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500">
+          <span className="w-2 h-2 rounded-full" style={{ background: live ? 'var(--m-brand-grad)' : j.status === 'done' ? '#048a53' : '#d93838' }} />
+          <span>Agent job</span>
+          <span className={j.status === 'done' ? 'text-emerald-600' : j.status === 'failed' ? 'text-rose-600' : 'text-[#6d57ff]'}>{j.status}</span>
+          {live && j.id && <button type="button" onClick={() => api.cancelJob(j.id).catch(() => {})} data-agent-cancel className="ml-auto text-[11px] font-medium px-2 py-0.5 rounded-md border border-[#e6e7f0] text-rose-600 hover:bg-rose-50 cursor-pointer">Cancel</button>}
+        </div>
+        {(j.steps || []).length > 0 && (
+          <div className="space-y-1 max-h-40 overflow-y-auto">
+            {j.steps.map((s, i) => (
+              <div key={i} className="flex items-center gap-2 px-2.5 py-1 rounded-lg border border-[#e6e7f0] bg-[#f6f6fb] text-[11px] font-mono text-slate-600">
+                <Check className="w-3 h-3 text-emerald-600 shrink-0" />
+                <span className="break-words">{s}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {(j.approvals || []).length > 1 && (
+          <div className="flex items-center justify-between rounded-xl bg-white border border-[#e6e7f0] px-3 py-2 shadow-2xs">
+            <span className="text-[11.5px] font-semibold text-slate-800">{j.approvals.length} staged actions waiting</span>
+            <div className="flex gap-1.5">
+              <button type="button" onClick={async () => {
+                const ids = j.approvals.map((a) => a.id);
+                try { await api.decideBatch(ids, true); } catch (e) { alert(String(e)); return; }
+                setChatThreads((prev) => prev.map((th) => ({ ...th, messages: th.messages.map((m) => m.agentJob && m.agentJob.id === j.id ? { ...m, agentJob: { ...m.agentJob, status: 'running', approvals: [] } } : m) })));
+              }} className="px-2.5 py-1 rounded-lg m-brand-btn text-[11px] font-semibold cursor-pointer">Approve All</button>
+              <button type="button" onClick={async () => {
+                const ids = j.approvals.map((a) => a.id);
+                try { await api.decideBatch(ids, false); } catch (e) { alert(String(e)); return; }
+                setChatThreads((prev) => prev.map((th) => ({ ...th, messages: th.messages.map((m) => m.agentJob && m.agentJob.id === j.id ? { ...m, agentJob: { ...m.agentJob, status: 'running', approvals: [] } } : m) })));
+              }} className="px-2.5 py-1 rounded-lg bg-white border border-[#e6e7f0] text-slate-600 hover:text-rose-600 text-[11px] font-medium cursor-pointer">Deny All</button>
+            </div>
+          </div>
+        )}
+        {(j.approvals || []).map((a) => (
+          <div key={a.id} className="rounded-xl border border-[#e6e7f0] bg-white p-3 space-y-2 shadow-2xs" data-approval={a.id}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                <span className="w-2 h-2 rounded-full bg-amber-500" />
+                <span className="font-mono">{a.tool}</span>
+                <span className="font-normal text-slate-500">({a.reason})</span>
+              </div>
+              <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/70">Ask First</span>
+            </div>
+            <pre className="text-[11px] font-mono text-slate-700 bg-[#f6f6fb] border border-[#e6e7f0] rounded-lg px-2.5 py-1.5 whitespace-pre-wrap break-words max-h-24 overflow-y-auto">{JSON.stringify(a.args, null, 1)}</pre>
+            <div className="flex justify-end gap-1.5">
+              <button type="button" onClick={() => decideInline(j.id, a, false)} data-deny className="px-2.5 py-1 rounded-lg bg-white border border-[#e6e7f0] text-slate-600 hover:text-rose-600 text-xs font-medium cursor-pointer">Deny</button>
+              <button type="button" onClick={() => decideInline(j.id, a, true)} data-approve className="px-3 py-1 rounded-lg m-brand-btn text-xs font-medium cursor-pointer">Allow once</button>
+            </div>
+          </div>
+        ))}
+        {j.question && (
+          <div className="rounded-lg border border-indigo-200 bg-white p-2.5 space-y-1.5" data-agent-question>
+            <p className="text-xs font-semibold text-slate-800">{j.question}</p>
+            <div className="flex gap-1.5">
+              <input value={replyDrafts[j.id] || ''} onChange={(e) => setReplyDrafts((p) => ({ ...p, [j.id]: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') answerInline(j.id); }} placeholder="Answer the agent…" className="flex-1 border border-indigo-100 rounded-lg px-2 py-1 text-xs outline-none focus:border-[#635BFF]" />
+              <button type="button" onClick={() => answerInline(j.id)} className="px-3 py-1 rounded-lg bg-[#635BFF] text-white text-xs font-semibold cursor-pointer">Reply</button>
+            </div>
+          </div>
+        )}
+        {(j.files || []).length > 0 && (
+          <div className="flex flex-wrap gap-1.5">{j.files.map((f) => <button key={f} type="button" onClick={() => openOutput({ job: j.id, file: f, title: f })} className="text-[11px] bg-indigo-50 text-[#635BFF] rounded-lg px-2 py-0.5 hover:bg-indigo-100 cursor-pointer">{f}</button>)}</div>
+        )}
+      </div>
+    );
+  };
   // One send path for Home, the chat view and the side panel. Creates a chat when none is open.
-  const sendToChat = (text, threadId = activeChatThreadId, forceNew = false, spaceId = undefined) => {
-    const query = String(text || '').trim();
+  const sendToChat = (text, threadId = activeChatThreadId, forceNew = false, spaceId = undefined, assistExtra = undefined) => {
+    let query = String(text || '').trim();
     if (!query) return;
+    const extras = [];
+    if (researchEnabled) extras.push('[Mode: Deep Research]');
+    if (designSystem) extras.push(`[Design system: ${designSystem}]`);
+    if (!memoryEnabled) extras.push('[Memory: off for this turn]');
+    let uploadedEntries = [...(assistExtra?.extraUploads || [])];
+    const extraSkills = [...(assistExtra?.extraSkills || [])];
+    if (attachedFiles.length) {
+      uploadedEntries = [...uploadedEntries, ...attachedFiles.map((f) => ({ name: f.name, size: f.size }))];
+      for (const f of attachedFiles) {
+        extras.push(f.text ? `[File: ${f.name}]\n\`\`\`\n${f.text.slice(0, 8000)}\n\`\`\`` : `[Attached file: ${f.name}]`);
+      }
+      setAttachedFiles([]);
+    }
+    if (extras.length) query = `${extras.join('\n')}\n\n${query}`;
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const existing = !forceNew && chatThreads.find((t) => t.id === threadId);
     const id = existing ? existing.id : 'chat-' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
     const userMsg = { id: 'u-' + Date.now(), sender: 'user', text: query, sentAt: nowTime };
     const aiReply = { id: 'a-' + (Date.now() + 1), sender: 'ai', sentAt: nowTime, modelUsed: '', outputTokens: '', realText: '', streaming: true };
     const history = (existing ? existing.messages : [])
-      .filter((m) => m.sender === 'user' || (m.sender === 'ai' && m.realText))
+      .filter((m) => !m.isError && (m.sender === 'user' || (m.sender === 'ai' && m.realText)))
       .map((m) => ({ role: m.sender === 'user' ? 'user' : 'assistant', content: m.sender === 'user' ? m.text : m.realText }));
     history.push({ role: 'user', content: query });
+    const mergeContext = (baseCtx) => {
+      const ctx = { ...(baseCtx || {}) };
+      if (uploadedEntries.length) {
+        const curUploads = ctx.uploads || [];
+        const seen = new Set(curUploads.map((u) => (typeof u === 'string' ? u : (u?.path || u?.name))));
+        ctx.uploads = [...curUploads, ...uploadedEntries.filter((u) => !seen.has(u.path || u.name))].slice(-60);
+      }
+      if (extraSkills.length) {
+        ctx.skills = Array.from(new Set([...(ctx.skills || []), ...extraSkills])).slice(-40);
+      }
+      return ctx;
+    };
     setChatThreads((prev) => existing
-      ? prev.map((th) => th.id === id ? { ...th, updated: nowTime, messages: [...th.messages, userMsg, aiReply] } : th)
-      : [{ id, title: query.length > 48 ? query.slice(0, 47) + '…' : query, subtitle: 'Chat', updated: nowTime, messages: [userMsg, aiReply], context: {}, jobIds: [], spaceId: spaceId || null }, ...prev]);
+      ? prev.map((th) => (th.id !== id ? th : { ...th, updated: nowTime, context: mergeContext(th.context), messages: [...th.messages, userMsg, aiReply] }))
+      : [{
+          id,
+          title: query.length > 48 ? query.slice(0, 47) + '…' : query,
+          subtitle: 'Chat',
+          updated: nowTime,
+          messages: [userMsg, aiReply],
+          context: mergeContext({}),
+          panelState: { ...DEFAULT_PANEL_STATE },
+          jobIds: [],
+          spaceId: spaceId || null,
+        }, ...prev]);
+    if (!existing) resetDraftPanel();
     setActiveChatThreadId(id);
     const sid = existing ? existing.spaceId : spaceId;
+    if (agentMode) {
+      // run as an agent job; progress/approvals/questions render inline in the AI message
+      setChatThreads((prev) => prev.map((th) => th.id !== id ? th : { ...th, messages: th.messages.map((m) => m.id === aiReply.id ? { ...m, streaming: true, realText: '', agentJob: { id: null, status: 'planning', steps: [], approvals: [], question: null, files: [] } } : m) }));
+      api.submitJob(query, id).then((job) => {
+        setChatThreads((prev) => prev.map((th) => th.id !== id ? th : { ...th, jobIds: [...(th.jobIds || []), job.id], messages: th.messages.map((m) => m.id === aiReply.id ? { ...m, agentJob: { ...m.agentJob, id: job.id } } : m) }));
+      }).catch((err) => {
+        setChatThreads((prev) => prev.map((th) => th.id !== id ? th : { ...th, messages: th.messages.map((m) => m.id === aiReply.id ? { ...m, streaming: false, isError: true, agentJob: null, realText: `*Error: ${err}*` } : m) }));
+      });
+      return id;
+    }
     api.chatStream(id, history, modelChoice?.provider, modelChoice?.model, selectedEffort, sid || undefined).catch((err) => {
       setChatThreads((prev) => prev.map((th) => {
         if (th.id !== id) return th;
         const msgs = [...th.messages];
         const m = msgs[msgs.length - 1];
-        if (m && m.sender === 'ai') msgs[msgs.length - 1] = { ...m, streaming: false, realText: (m.realText || '') + `\n\n*Error: ${err}*` };
+        if (m && m.sender === 'ai') msgs[msgs.length - 1] = { ...m, streaming: false, isError: true, realText: (m.realText || '') + `\n\n*Error: ${err}*` };
         return { ...th, messages: msgs };
+      }));
+    });
+    return id;
+  };
+
+  const retryThreadError = (threadId, errMsgId, overrideChoice = undefined) => {
+    const th = chatThreads.find((t) => t.id === threadId);
+    if (!th) return;
+    const idx = th.messages.findIndex((m) => m.id === errMsgId);
+    const prior = idx >= 0 ? th.messages.slice(0, idx) : th.messages;
+    const history = prior
+      .filter((m) => !m.isError && (m.sender === 'user' || (m.sender === 'ai' && m.realText)))
+      .map((m) => ({ role: m.sender === 'user' ? 'user' : 'assistant', content: m.sender === 'user' ? m.text : m.realText }));
+    if (!history.length) return;
+    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const aiReply = { id: 'a-' + Date.now(), sender: 'ai', sentAt: nowTime, modelUsed: '', outputTokens: '', realText: '', streaming: true };
+    if (overrideChoice !== undefined) setModelChoice(overrideChoice);
+    const mc = overrideChoice !== undefined ? overrideChoice : modelChoice;
+    setChatThreads((prev) => prev.map((t) => t.id === threadId ? { ...t, updated: nowTime, messages: [...prior, aiReply] } : t));
+    api.chatStream(threadId, history, mc?.provider, mc?.model, selectedEffort, th.spaceId || undefined).catch((err) => {
+      setChatThreads((prev) => prev.map((t) => t.id !== threadId ? t : {
+        ...t,
+        messages: t.messages.map((m) => m.id === aiReply.id ? { ...m, streaming: false, isError: true, realText: `\n\n*Error: ${err}*` } : m),
       }));
     });
   };
 
+  // ---- Chat CRUD: rename, move to/out of a Space, delete ----
+  const [chatMenu, setChatMenu] = useState(null);
+  const renameChat = (id, title) => {
+    const t = String(title || '').trim().slice(0, 120);
+    if (t) setChatThreads((prev) => prev.map((th) => th.id === id ? { ...th, title: t } : th));
+  };
+  const pinChat = (id) => setChatThreads((prev) => prev.map((th) => th.id === id ? { ...th, pinned: !th.pinned } : th));
+  const archiveChat = (id) => setChatThreads((prev) => prev.map((th) => th.id === id ? { ...th, archived: !th.archived } : th));
+  const copyActiveChat = (mode = 'markdown') => {
+    const th = effectiveThread || activeChatThread;
+    if (!th) return;
+    let text = '';
+    if (mode === 'title') {
+      text = th.title || 'New chat';
+    } else if (mode === 'last-reply') {
+      const lastAi = [...(th.messages || [])].reverse().find((m) => m.sender === 'ai' && (m.realText || m.text));
+      text = lastAi ? (lastAi.realText || lastAi.text || '') : '';
+    } else {
+      text = (th.messages || [])
+        .map((m) => `### ${m.sender === 'user' ? 'User' : 'Musaid'}\n\n${m.sender === 'user' ? (m.text || '') : (m.realText || m.text || '')}`)
+        .join('\n\n---\n\n');
+    }
+    if (text) navigator.clipboard?.writeText(text).catch(() => {});
+  };
+  const setChatSpace = (id, spaceId) => setChatThreads((prev) => prev.map((th) => th.id === id ? { ...th, spaceId: spaceId || null } : th));
+  const deleteChat = (id) => {
+    setChatThreads((prev) => prev.filter((th) => th.id !== id));
+    lastSavedRef.current.delete(id);
+    api.chatRemove([id]).catch(() => {});
+    if (activeChatThreadId === id) { setActiveChatThreadId(null); resetDraftPanel(); navigateTo('home', { threadId: null }); }
+  };
+
+  // Move a Home chat into a Space, then replay the request that needed it (e.g. task creation) there.
+  const [pendingMove, setPendingMove] = useState(null);
+  const moveChatToSpace = (threadId, guardMsgId, spaceId) => {
+    const th = chatThreads.find((t) => t.id === threadId);
+    if (!th || !spaceId) return;
+    const idx = th.messages.findIndex((m) => m.id === guardMsgId);
+    const prior = idx >= 0 ? th.messages.slice(0, idx) : th.messages;
+    const history = prior
+      .filter((m) => !m.isError && !m.action && (m.sender === 'user' || (m.sender === 'ai' && m.realText)))
+      .map((m) => ({ role: m.sender === 'user' ? 'user' : 'assistant', content: m.sender === 'user' ? m.text : m.realText }));
+    const spaceName = spacesList.find((s) => s.id === spaceId)?.name || 'the space';
+    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const aiReply = { id: 'a-' + Date.now(), sender: 'ai', sentAt: nowTime, modelUsed: '', outputTokens: '', realText: '', streaming: true };
+    setChatThreads((prev) => prev.map((t) => t.id !== threadId ? t : {
+      ...t, spaceId, updated: nowTime,
+      messages: [...t.messages.map((m) => m.id === guardMsgId ? { ...m, action: { ...m.action, done: true, spaceName } } : m), aiReply],
+    }));
+    if (!history.length) { setChatThreads((prev) => prev.map((t) => t.id !== threadId ? t : { ...t, messages: t.messages.filter((m) => m.id !== aiReply.id) })); return; }
+    api.chatStream(threadId, history, modelChoice?.provider, modelChoice?.model, selectedEffort, spaceId).catch((err) => {
+      setChatThreads((prev) => prev.map((t) => t.id !== threadId ? t : {
+        ...t, messages: t.messages.map((m) => m.id === aiReply.id ? { ...m, streaming: false, isError: true, realText: `\n\n*Error: ${err}*` } : m),
+      }));
+    });
+  };
+
+  const sendWithAssist = async (rawText, assistData, threadId = activeChatThreadId, forceNew = false, spaceId = undefined) => {
+    let body = String(rawText || '').trim();
+    let slash = assistData?.activeSlash || null;
+    if (!slash && body) {
+      const parsed = parseLeadingSlash(body);
+      if (parsed.cmd) {
+        slash = parsed.cmd;
+        body = parsed.rest;
+      }
+    }
+    if (slash?.id === 'research') setResearchEnabled(true);
+    if (!body && slash?.allowEmpty && slash.defaultPrompt) body = slash.defaultPrompt;
+    if (!body && slash?.id === 'schedule') {
+      assistData?.resetAssist?.();
+      navigateTo('scheduled');
+      return null;
+    }
+    const mentions = assistData?.mentions ? [...assistData.mentions] : [];
+    if (!body && !mentions.length) return null;
+    assistData?.resetAssist?.();
+    const resolved = mentions.length
+      ? await resolveMentionsPayload(mentions, chatThreads)
+      : { blocks: [], uploadPaths: [], skillNames: [] };
+    const prefixBlocks = [];
+    if (slash && slash.id !== 'research') prefixBlocks.push(slash.instruction);
+    if (resolved.blocks.length) prefixBlocks.push(...resolved.blocks);
+    const finalQuery = prefixBlocks.length
+      ? `${prefixBlocks.join('\n\n')}\n\n${body || 'Please review the attached context.'}`
+      : body;
+    return sendToChat(finalQuery, threadId, forceNew, spaceId, {
+      extraUploads: resolved.uploadPaths.map((p) => ({ name: p.split(/[\\/]/).pop() || p, path: p })),
+      extraSkills: resolved.skillNames,
+    });
+  };
+
   // Home prompt starts a fresh chat and opens it
-  const handleHomeGenerate = (customPrompt) => {
-    const query = (customPrompt ?? promptInput).trim();
-    if (!query) return;
+  const handleHomeGenerate = async (customPrompt) => {
+    const raw = customPrompt ?? promptInput;
+    if (!String(raw || '').trim() && !homeAssist.activeSlash && !homeAssist.mentions.length) return;
     setPromptInput('');
-    sendToChat(query, null, true);
-    navigateTo('ai-chat');
+    const tid = await sendWithAssist(raw, customPrompt ? null : homeAssist, null, true);
+    if (tid) navigateTo('ai-chat', { threadId: tid });
   };
 
-  const handleSendChat = (e) => {
+  const handleSendChat = async (e) => {
     e?.preventDefault();
-    if (!chatInput.trim()) return;
-    sendToChat(chatInput);
+    if (!chatInput.trim() && !chatAssist.activeSlash && !chatAssist.mentions.length) return;
+    const raw = chatInput;
     setChatInput('');
+    await sendWithAssist(raw, chatAssist);
   };
 
-  const newChat = () => { setActiveChatThreadId(null); navigateTo('home'); };
+  const newChat = () => { setActiveChatThreadId(null); resetDraftPanel(); navigateTo('home', { threadId: null }); };
 
   // Cycle Task Status on Click
   const cycleTaskStatus = (taskId) => {
@@ -747,65 +1436,54 @@ export default function App() {
     );
   };
 
-  // Create new Artifact via Artifacts Chatbox or "Make something new" tile
-  const handleCreateArtifact = (e, presetCategory = null, presetTitle = null) => {
-    e?.preventDefault();
-    const titleText = (presetTitle ?? artifactPrompt).trim();
-    if (!titleText) return;
-    const categoryLabel = presetCategory || 'Docs';
-    const previewMap = {
-      Docs: 'doc-blank',
-      Slides: 'site-review',
-      Sheets: 'sheet-grid',
-      Design: 'wokspace-brand',
-      Data: 'onespace-doc',
-      Whiteboard: 'clickup-ui',
-      'HubSpot Home': 'wokspace-brand',
-    };
-    const newArt = {
-      id: `art-${Date.now()}`,
-      title: titleText,
-      category: categoryLabel,
-      owner: 'Yours',
-      updated: 'Just now',
-      timestamp: 0,
-      previewStyle: previewMap[categoryLabel] || 'doc-blank',
-      summary: `AI-synthesized ${categoryLabel} artifact generated for "${titleText}" with structured insights and actionable steps.`
-    };
-    setArtifactsList((prev) => [newArt, ...prev]);
-    setSelectedArtifact(newArt);
-    setArtifactPage(1);
-    if (!presetTitle) setArtifactPrompt('');
+  // Ask an agent to produce a real artifact (runs as an agent job; the output appears here when it is written)
+  const [artifactBusy, setArtifactBusy] = useState(false);
+  const [artRename, setArtRename] = useState(null); // { key, value }
+  const artKind = (f) => { const l = f.toLowerCase();
+    if (l.endsWith('.echarts.json') || l.endsWith('.chart.json')) return 'Chart';
+    if (l.endsWith('.slides.html')) return 'Slides';
+    if (/\.html?$/.test(l)) return 'Design';
+    if (/\.(md|txt)$/.test(l)) return 'Docs';
+    if (/\.(csv|tsv)$/.test(l)) return 'Sheets';
+    if (/\.(svg|png|jpg|jpeg|gif|webp)$/.test(l)) return 'Image';
+    return 'Files'; };
+  const handleCreateArtifact = async (e, presetCategory = null, presetTitle = null) => {
+    e?.preventDefault?.();
+    const ask = (presetTitle ?? artifactPrompt).trim();
+    if (!ask) return;
+    const kind = presetCategory ? `Create a ${presetCategory} artifact: ` : 'Create this artifact: ';
+    setArtifactBusy(true);
+    try {
+      await api.submitJob(kind + ask, 'artifacts');
+      notify({ key: 'art-start-' + Date.now(), type: 'scheduled', badge: 'Started', title: 'Creating artifact', detail: ask.slice(0, 120), unread: false });
+      if (!presetTitle) setArtifactPrompt('');
+    } catch (err) { alert('Could not start the agent: ' + err); }
+    setArtifactBusy(false);
   };
-
-  // Create new Scheduled Job via Scheduled Chatbox or Template
-  const handleCreateSchedule = (customText, customCadence = 'Daily · 9:00 AM') => {
+  // Create a real schedule (rule syntax: "every N" minutes or "daily HH:MM +TZ")
+  const [scheduleRule, setScheduleRule] = useState('daily 09:00');
+  const handleCreateSchedule = async (customText, customRule) => {
     const text = (customText ?? schedulePrompt).trim();
     if (!text) return;
-    setScheduledJobs((prev) => [
-      {
-        id: `sch-${Date.now()}`,
-        title: text,
-        schedule: customCadence,
-        source: 'Musaid AI Agent',
-        status: 'Active',
-        lastRun: 'Scheduled'
-      },
-      ...prev
-    ]);
-    if (!customText) setSchedulePrompt('');
+    let rule = (customRule ?? scheduleRule).trim() || 'daily 09:00';
+    if (rule.startsWith('daily') && rule.split(/\s+/).length < 3) rule = `${rule} ${localTz()}`;
+    try {
+      await api.scheduleSave({ title: text.slice(0, 80), prompt: text, rule, enabled: true });
+      if (!customText) setSchedulePrompt('');
+      reloadSchedules();
+    } catch (e) { alert('Could not save schedule: ' + e); }
   };
 
-  const toggleScheduleStatus = (id) => {
-    setScheduledJobs((prev) =>
-      prev.map((job) =>
-        job.id === id
-          ? { ...job, status: job.status === 'Active' ? 'Paused' : 'Active' }
-          : job
-      )
-    );
+  const toggleScheduleStatus = async (job) => {
+    await api.scheduleSave({ ...job, enabled: !job.enabled }).catch((e) => alert(String(e)));
+    reloadSchedules();
   };
-
+  const runScheduleNow = async (job) => { await api.scheduleRunNow(job.id).catch((e) => alert(String(e))); reloadSchedules(); };
+  const deleteSchedule = async (job) => {
+    if (!confirm(`Delete schedule "${job.title}"?`)) return;
+    await api.scheduleDelete(job.id).catch(() => {});
+    reloadSchedules();
+  };
   const togglePluginInstall = (id) => {
     setMarketplaceItems((prev) =>
       prev.map((item) =>
@@ -996,6 +1674,7 @@ export default function App() {
   const navItems = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'search', label: 'Search', shortcut: '⌘K', icon: Search },
+    { id: 'tasks', label: 'Tasks', icon: ListChecks },
     { id: 'artifacts', label: 'Artifacts', icon: FileText },
     { id: 'scheduled', label: 'Scheduled', icon: Clock },
     { id: 'plugins', label: 'Plugins', icon: Puzzle },
@@ -1010,12 +1689,13 @@ export default function App() {
     currentSpace?.folders[0];
 
   // Unified Model, Effort & Approval Pill Bar
-  const renderModelEffortApprovalBar = (menuPrefix) => {
+  const renderModelEffortApprovalBar = (menuPrefix, placement = 'top') => {
     const efforts = ['Low', 'Medium', 'High', 'Max'];
     const approvals = ['Auto', 'Ask First', 'Manual'];
+    const popPos = placement === 'bottom' ? 'top-full mt-1.5' : 'bottom-full mb-1.5';
 
     return (
-      <div className="relative w-full flex flex-wrap items-center justify-end gap-2 mt-2.5 z-20">
+      <div className="relative w-full flex flex-wrap items-center justify-center gap-1.5 mt-2.5 z-20">
         {/* 1. Model Selector Pill */}
         <div className="relative">
           <button
@@ -1023,9 +1703,9 @@ export default function App() {
             onClick={() =>
               setOpenControlMenu(openControlMenu === `${menuPrefix}-model` ? null : `${menuPrefix}-model`)
             }
-            className="flex items-center gap-1.5 bg-white/90 hover:bg-white border border-indigo-100/90 shadow-2xs px-3 py-1.5 rounded-full text-xs font-medium text-slate-700 transition cursor-pointer"
+            className="flex items-center gap-1.5 bg-white/95 hover:bg-white border border-[#e6e7f0] shadow-2xs px-3 py-1 rounded-full text-[11.5px] font-medium text-slate-700 transition cursor-pointer"
           >
-            <Sparkles className="w-3.5 h-3.5 text-[#635BFF]" />
+            <Sparkles className="w-3.5 h-3.5 text-[#6d57ff]" />
             <span className="max-w-[180px] truncate" title={modelChoice ? `${providerLabel(modelChoice.provider)} · ${modelChoice.model}` : 'Default provider and model'}>{selectedModel}</span>
             <ChevronDown className="w-3 h-3 text-slate-400" />
           </button>
@@ -1033,6 +1713,7 @@ export default function App() {
           {openControlMenu === `${menuPrefix}-model` && (
             <ModelMenu
               choice={modelChoice}
+              placement={placement}
               onPick={(c) => { setModelChoice(c); setOpenControlMenu(null); }}
               onClose={() => setOpenControlMenu(null)}
             />
@@ -1046,15 +1727,15 @@ export default function App() {
             onClick={() =>
               setOpenControlMenu(openControlMenu === `${menuPrefix}-effort` ? null : `${menuPrefix}-effort`)
             }
-            className="flex items-center gap-1.5 bg-white/90 hover:bg-white border border-indigo-100/90 shadow-2xs px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-700 transition cursor-pointer"
+            className="flex items-center gap-1.5 bg-white/95 hover:bg-white border border-[#e6e7f0] shadow-2xs px-3 py-1 rounded-full text-[11.5px] font-medium text-slate-700 transition cursor-pointer"
           >
             <span>{selectedEffort}</span>
             <ChevronDown className="w-3 h-3 text-slate-400" />
           </button>
 
           {openControlMenu === `${menuPrefix}-effort` && (
-            <div className="absolute bottom-full mb-1.5 left-0 w-36 bg-white rounded-xl shadow-lg border border-indigo-100 py-1 z-30">
-              <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <div className={`absolute ${popPos} left-0 w-36 bg-white rounded-xl shadow-lg border border-[#e6e7f0] py-1 z-30`}>
+              <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 Reasoning Effort
               </div>
               {efforts.map((eff) => (
@@ -1065,17 +1746,33 @@ export default function App() {
                     setSelectedEffort(eff);
                     setOpenControlMenu(null);
                   }}
-                  className={`w-full flex items-center justify-between px-3 py-1.5 text-xs text-left hover:bg-indigo-50 transition ${
-                    selectedEffort === eff ? 'font-bold text-[#635BFF] bg-indigo-50/60' : 'text-slate-700'
+                  className={`w-full flex items-center justify-between px-3 py-1.5 text-xs text-left hover:bg-[#f6f6fb] transition ${
+                    selectedEffort === eff ? 'font-semibold text-[#6d57ff] m-active-tint' : 'text-slate-700'
                   }`}
                 >
                   <span>{eff}</span>
-                  {selectedEffort === eff && <Check className="w-3 h-3 text-[#635BFF]" />}
+                  {selectedEffort === eff && <Check className="w-3 h-3 text-[#6d57ff]" />}
                 </button>
               ))}
             </div>
           )}
         </div>
+
+        {/* 4. Agent Job Mode Toggle Pill */}
+        <button
+          type="button"
+          data-agent-mode-toggle
+          onClick={() => setAgentMode((v) => !v)}
+          title="When on, sends prompts as multi-phase OSAR agent jobs (plan -> work -> QA) with inline approvals"
+          className={`flex items-center gap-1.5 border shadow-2xs px-3 py-1 rounded-full text-[11.5px] font-medium transition cursor-pointer ${
+            agentMode
+              ? 'm-brand-btn border-transparent'
+              : 'bg-white/95 hover:bg-white border-[#e6e7f0] text-slate-700'
+          }`}
+        >
+          <Cpu className={`w-3.5 h-3.5 ${agentMode ? 'text-white' : 'text-[#6d57ff]'}`} />
+          <span>{agentMode ? 'Agent Job' : 'Chat'}</span>
+        </button>
 
         {/* 3. Approval Mode Pill */}
         <div className="relative">
@@ -1084,15 +1781,15 @@ export default function App() {
             onClick={() =>
               setOpenControlMenu(openControlMenu === `${menuPrefix}-approval` ? null : `${menuPrefix}-approval`)
             }
-            className="flex items-center gap-1.5 bg-white/90 hover:bg-white border border-indigo-100/90 shadow-2xs px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-700 transition cursor-pointer"
+            className="flex items-center gap-1.5 bg-white/95 hover:bg-white border border-[#e6e7f0] shadow-2xs px-3 py-1 rounded-full text-[11.5px] font-medium text-slate-700 transition cursor-pointer"
           >
-            <Zap className={`w-3.5 h-3.5 ${approvalMode === 'Auto' ? 'text-[#635BFF]' : 'text-amber-500'}`} />
+            <Zap className={`w-3.5 h-3.5 ${approvalMode === 'Auto' ? 'text-[#6d57ff]' : 'text-amber-500'}`} />
             <span>{approvalMode}</span>
           </button>
 
           {openControlMenu === `${menuPrefix}-approval` && (
-            <div className="absolute bottom-full mb-1.5 right-0 w-40 bg-white rounded-xl shadow-lg border border-indigo-100 py-1 z-30">
-              <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <div className={`absolute ${popPos} right-0 w-40 bg-white rounded-xl shadow-lg border border-[#e6e7f0] py-1 z-30`}>
+              <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 Action Approval
               </div>
               {approvals.map((app) => (
@@ -1100,15 +1797,15 @@ export default function App() {
                   key={app}
                   type="button"
                   onClick={() => {
-                    setApprovalMode(app);
+                    chooseApprovalMode(app);
                     setOpenControlMenu(null);
                   }}
-                  className={`w-full flex items-center justify-between px-3 py-1.5 text-xs text-left hover:bg-indigo-50 transition ${
-                    approvalMode === app ? 'font-bold text-[#635BFF] bg-indigo-50/60' : 'text-slate-700'
+                  className={`w-full flex items-center justify-between px-3 py-1.5 text-xs text-left hover:bg-[#f6f6fb] transition ${
+                    approvalMode === app ? 'font-semibold text-[#6d57ff] m-active-tint' : 'text-slate-700'
                   }`}
                 >
                   <span>{app}</span>
-                  {approvalMode === app && <Check className="w-3 h-3 text-[#635BFF]" />}
+                  {approvalMode === app && <Check className="w-3 h-3 text-[#6d57ff]" />}
                 </button>
               ))}
             </div>
@@ -1128,7 +1825,7 @@ export default function App() {
         ...chatThreads
           .filter((t) => (t.title || '').toLowerCase().includes(q) || (t.messages || []).some((m) => String(m.text || m.realText || '').toLowerCase().includes(q)))
           .slice(0, 12)
-          .map((t) => ({ id: 'ch-' + t.id, title: t.title, category: 'Chat', action: () => { setActiveChatThreadId(t.id); navigateTo('ai-chat'); } })),
+          .map((t) => ({ id: 'ch-' + t.id, title: t.title, category: 'Chat', action: () => { setActiveChatThreadId(t.id); navigateTo('ai-chat', { threadId: t.id }); } })),
         ...realArtifacts
           .filter((a) => (a.file + ' ' + (a.title || '')).toLowerCase().includes(q))
           .slice(0, 12)
@@ -1325,7 +2022,12 @@ export default function App() {
       )}
 
       {isNewSpaceOpen && (
-        <SpaceForm onClose={() => setIsNewSpaceOpen(false)} onDone={(id) => { setIsNewSpaceOpen(false); reloadSpaces(); openSpace(id); }} />
+        <SpaceForm onClose={() => { setIsNewSpaceOpen(false); setPendingMove(null); }} onDone={(id) => {
+          setIsNewSpaceOpen(false);
+          reloadSpaces();
+          if (pendingMove) { moveChatToSpace(pendingMove.threadId, pendingMove.msgId, id); setPendingMove(null); }
+          else openSpace(id);
+        }} />
       )}
 
       {/* ==================== GLOBAL SEARCH MODAL (⌘K) ==================== */}
@@ -1365,6 +2067,7 @@ export default function App() {
                   <div className="grid grid-cols-2 gap-1.5">
                     {[
                       { label: 'New space', view: '__newspace', icon: Plus },
+                      { label: 'Tasks', view: 'tasks', icon: ListChecks },
                       { label: 'Artifacts', view: 'artifacts', icon: FileText },
                       { label: 'Scheduled', view: 'scheduled', icon: Clock },
                       { label: 'Plugins', view: 'plugins', icon: Puzzle },
@@ -1430,7 +2133,7 @@ export default function App() {
 
         {/* ==================== LEFT SIDEBAR ==================== */}
         <aside
-          className={`fixed lg:static inset-y-0 left-0 z-40 ${isSidebarCollapsed ? 'w-14' : 'w-56'} bg-[#F8F9FC] border-r border-indigo-100/80 flex flex-col justify-between p-3 overflow-y-auto shrink-0 transition-all duration-200 ${
+          className={`fixed lg:static inset-y-0 left-0 z-40 lg:z-10 ${isSidebarCollapsed ? 'w-14' : 'w-56'} bg-[#f6f6fb] border-r border-[#e6e7f0] flex flex-col justify-between p-3 overflow-y-auto shrink-0 transition-all duration-200 ${
             isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
           }`}
         >
@@ -1438,15 +2141,15 @@ export default function App() {
             {/* Brand Header */}
             <div className="flex items-center justify-between px-2 py-2 mb-3">
               <button
-                onClick={() => (isSidebarCollapsed ? setIsSidebarCollapsed(false) : navigateTo('home'))}
+                onClick={() => (isSidebarCollapsed ? setIsSidebarCollapsed(false) : newChat())}
                 className="flex items-center gap-2.5 text-left group"
                 aria-label={isSidebarCollapsed ? 'Expand navigation' : 'Home'}
                 title={isSidebarCollapsed ? 'Expand navigation (Ctrl+B)' : 'Home'}
               >
-                <WokSpaceLogo className="w-7 h-6 transition-transform group-hover:scale-105" />
+                <WokSpaceLogo className="w-7 h-7 transition-transform group-hover:scale-105 shrink-0" />
                 {!isSidebarCollapsed && (
                   <div>
-                    <span className="font-bold text-base tracking-tight text-slate-900 block leading-none">
+                    <span className="font-semibold text-[14.5px] tracking-tight text-slate-900 block leading-none">
                       Musaid AI
                     </span>
                     <span className="text-[10px] font-medium text-slate-400">
@@ -1457,7 +2160,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-                className={`p-1 text-slate-400 hover:text-[#635BFF] rounded-md ${isSidebarCollapsed ? 'hidden' : ''}`}
+                className={`p-1 text-slate-400 hover:text-[#6d57ff] rounded-md ${isSidebarCollapsed ? 'hidden' : ''}`}
                 title="Collapse navigation (Ctrl+B)"
                 aria-label="Collapse navigation"
               >
@@ -1466,7 +2169,7 @@ export default function App() {
             </div>
 
             {/* Primary Navigation */}
-            <nav className="space-y-1">
+            <nav className="space-y-0.5">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = item.id !== 'search' && item.id !== 'home' && activeView === item.id;
@@ -1476,26 +2179,28 @@ export default function App() {
                     onClick={() => {
                       if (item.id === 'search') {
                         setIsSearchOpen(true);
+                      } else if (item.id === 'home') {
+                        newChat();
                       } else {
                         navigateTo(item.id);
                       }
                     }}
                     className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium transition-all ${
                       isActive
-                        ? 'bg-gradient-to-r from-[#635BFF] to-[#7C69EF] text-white shadow-sm shadow-indigo-500/25'
-                        : 'text-slate-600 hover:bg-indigo-50/70 hover:text-[#635BFF]'
+                        ? 'm-active-tint text-slate-900 border border-[#e6e7f0] font-semibold'
+                        : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
                     }`}
                   >
                     <span className="flex items-center gap-2.5">
-                      <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-500'}`} />
+                      <Icon className={`w-4 h-4 ${isActive ? 'text-[#6d57ff]' : 'text-slate-500'}`} />
                       {!isSidebarCollapsed && <span>{item.label}</span>}
                     </span>
                     {!isSidebarCollapsed && item.shortcut && (
                       <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded ${
+                        className={`text-[10px] px-1.5 py-0.5 rounded border border-[#e6e7f0] ${
                           isActive
-                            ? 'bg-white/20 text-white'
-                            : 'text-slate-400 font-semibold'
+                            ? 'bg-white text-[#6d57ff]'
+                            : 'text-slate-400 font-medium bg-white/60'
                         }`}
                       >
                         {item.shortcut}
@@ -1538,55 +2243,136 @@ export default function App() {
                 <span>Recent Chats</span>
               </div>
               <div className="space-y-1 max-h-72 overflow-y-auto">
-                {chatThreads.length === 0 && <p className="px-2.5 text-[11px] text-slate-400">No chats yet.</p>}
-                {chatThreads.map((thread) => {
-                  const isThreadActive =
-                    activeView === 'ai-chat' && activeChatThreadId === thread.id;
+                {(() => {
+                  const activeChats = chatThreads.filter((t) => !t.archived).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+                  const archivedChats = chatThreads.filter((t) => t.archived);
                   return (
-                    <button
-                      key={thread.id}
-                      onClick={() => {
-                        setActiveChatThreadId(thread.id);
-                        navigateTo('ai-chat');
-                      }}
-                      className={`w-full flex items-start gap-2 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
-                        isThreadActive
-                          ? 'bg-indigo-50 text-[#635BFF] border border-indigo-200/70'
-                          : 'text-slate-600 hover:bg-indigo-50/50'
-                      }`}
-                    >
-                      <MessageSquare
-                        className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
-                          isThreadActive ? 'text-[#635BFF]' : 'text-slate-400'
-                        }`}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-semibold truncate text-slate-800">
-                          {thread.title}
-                        </p>
-                        <p className="text-[10px] text-slate-400 truncate">
-                          {thread.updated}
-                        </p>
-                      </div>
-                    </button>
+                    <>
+                      {activeChats.length === 0 && archivedChats.length === 0 && <p className="px-2.5 text-[11px] text-slate-400">No chats yet.</p>}
+                      {activeChats.map((thread) => {
+                        const isThreadActive = activeView === 'ai-chat' && activeChatThreadId === thread.id;
+                        return (
+                          <div key={thread.id} className="relative group" data-chat-row={thread.id}>
+                            <button
+                              type="button"
+                              data-chat-menu={thread.id}
+                              aria-label={`More for ${thread.title}`}
+                              onClick={(e) => { e.stopPropagation(); setChatMenu(chatMenu === thread.id ? null : thread.id); }}
+                              className="absolute right-1.5 top-1.5 z-10 p-1 rounded-md text-slate-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-white hover:text-[#635BFF] transition cursor-pointer"
+                            >
+                              <MoreHorizontal className="w-3.5 h-3.5" />
+                            </button>
+                            {chatMenu === thread.id && (
+                              <>
+                                <div className="fixed inset-0 z-20" onClick={() => setChatMenu(null)} />
+                                <div className="absolute right-1 top-8 z-30 w-52 bg-white border border-indigo-100 rounded-xl shadow-lg p-1 text-xs">
+                                  <button type="button" data-chat-action="rename" className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-indigo-50 cursor-pointer"
+                                    onClick={() => { const t = window.prompt('Rename chat', thread.title); setChatMenu(null); if (t != null) renameChat(thread.id, t); }}>Rename</button>
+                                  <button type="button" data-chat-action="pin" className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-indigo-50 cursor-pointer"
+                                    onClick={() => { pinChat(thread.id); setChatMenu(null); }}>{thread.pinned ? 'Unpin' : 'Pin'}</button>
+                                  <button type="button" data-chat-action="archive" className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-indigo-50 cursor-pointer"
+                                    onClick={() => { archiveChat(thread.id); setChatMenu(null); }}>{thread.archived ? 'Unarchive' : 'Archive'}</button>
+                                  <p className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-400">Move to</p>
+                                  {thread.spaceId && (
+                                    <button type="button" data-chat-move="" className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-indigo-50 cursor-pointer text-slate-600"
+                                      onClick={() => { setChatSpace(thread.id, null); setChatMenu(null); }}>Home (no space)</button>
+                                  )}
+                                  {spacesList.filter((sp) => sp.id !== thread.spaceId).map((sp) => (
+                                    <button key={sp.id} type="button" data-chat-move={sp.id} className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-indigo-50 cursor-pointer truncate"
+                                      onClick={() => { setChatSpace(thread.id, sp.id); setChatMenu(null); }}>{sp.name}</button>
+                                  ))}
+                                  <div className="my-1 border-t border-indigo-50" />
+                                  <button type="button" data-chat-action="delete" className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"
+                                    onClick={() => { setChatMenu(null); if (window.confirm(`Delete the chat "${thread.title}"? This can't be undone.`)) deleteChat(thread.id); }}>Delete</button>
+                                </div>
+                              </>
+                            )}
+                            <button
+                              onClick={() => {
+                                setActiveChatThreadId(thread.id);
+                                navigateTo('ai-chat', { threadId: thread.id });
+                              }}
+                              className={`w-full flex items-start gap-2 px-2.5 py-2 pr-8 rounded-xl text-left transition cursor-pointer ${
+                                isThreadActive
+                                  ? 'bg-indigo-50 text-[#635BFF] border border-indigo-200/70'
+                                  : 'text-slate-600 hover:bg-indigo-50/50'
+                              }`}
+                            >
+                              <MessageSquare
+                                className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+                                  isThreadActive ? 'text-[#635BFF]' : 'text-slate-400'
+                                }`}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1 min-w-0">
+                                  <p className="text-xs font-semibold truncate text-slate-800 flex-1">
+                                    {thread.title}
+                                  </p>
+                                  {thread.pinned && (
+                                    <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-100/80 text-[#635BFF] font-semibold shrink-0" title="Pinned">Pin</span>
+                                  )}
+                                </div>
+                                <p className="text-[10px] text-slate-400 truncate">
+                                  {thread.spaceId && spacesList.find((s) => s.id === thread.spaceId) ? `${spacesList.find((s) => s.id === thread.spaceId).name} · ` : ''}{thread.updated}
+                                </p>
+                              </div>
+                            </button>
+                          </div>
+                        );
+                      })}
+                      {archivedChats.length > 0 && (
+                        <div className="pt-2 mt-1 border-t border-indigo-100/60">
+                          <button
+                            type="button"
+                            onClick={() => setShowArchivedChats((v) => !v)}
+                            className="w-full flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold text-slate-400 hover:text-slate-600 cursor-pointer"
+                          >
+                            <span>Archived ({archivedChats.length})</span>
+                            <span>{showArchivedChats ? '▾' : '▸'}</span>
+                          </button>
+                          {showArchivedChats && (
+                            <div className="space-y-0.5 mt-1">
+                              {archivedChats.map((thread) => (
+                                <div key={thread.id} className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-indigo-50/50 text-slate-500">
+                                  <button
+                                    type="button"
+                                    onClick={() => { setActiveChatThreadId(thread.id); navigateTo('ai-chat', { threadId: thread.id }); }}
+                                    className="flex-1 min-w-0 text-left text-[11px] truncate cursor-pointer"
+                                  >
+                                    {thread.title}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => archiveChat(thread.id)}
+                                    className="text-[10px] text-[#635BFF] hover:underline shrink-0 cursor-pointer"
+                                  >
+                                    Unarchive
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
                   );
-                })}
+                })()}
               </div>
             </div>
           </div>
 
           {/* Bottom Settings & User Profile */}
-          <div className="pt-3 border-t border-indigo-100/70 space-y-1.5">
+          <div className="pt-3 border-t border-[#e6e7f0] space-y-1.5">
 
             <button
               onClick={() => navigateTo('settings')}
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium transition ${
                 activeView === 'settings'
-                  ? 'bg-gradient-to-r from-[#635BFF] to-[#7C69EF] text-white shadow-sm shadow-indigo-500/25'
-                  : 'text-slate-600 hover:bg-indigo-50/70 hover:text-[#635BFF]'
+                  ? 'm-active-tint text-slate-900 border border-[#e6e7f0] font-semibold'
+                  : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
               }`}
             >
-              <Settings className={`w-4 h-4 ${activeView === 'settings' ? 'text-white' : 'text-slate-500'}`} />
+              <Settings className={`w-4 h-4 ${activeView === 'settings' ? 'text-[#6d57ff]' : 'text-slate-500'}`} />
               {!isSidebarCollapsed && <span>Settings</span>}
             </button>
 
@@ -1619,20 +2405,125 @@ export default function App() {
           </div>
         </aside>
 
-        {/* ==================== CENTER WORKSPACE PANE ==================== */}
-        <main className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto">
+        {/* ==================== WORKSPACE + RIGHT PANE COLUMN ==================== */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-white">
+          <div className="h-[2px] w-full shrink-0 opacity-85" style={{ background: 'var(--m-brand-grad)' }} />
+          {/* Sleek Top Header Bar (Antigravity 2.0 UX) */}
+          <header className="h-11 px-4 border-b border-[#e6e7f0] bg-white/95 flex items-center justify-between gap-3 shrink-0 z-20">
+            <div className="flex items-center gap-1.5 min-w-0 text-[13px] text-slate-600">
+              <div className="flex items-center gap-0.5 mr-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  disabled={historyIndex <= 0}
+                  title="Navigate back"
+                  aria-label="Navigate back"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 disabled:hover:bg-transparent transition cursor-pointer"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
+                    <path d="M19 12H5" />
+                    <path d="m12 19-7-7 7-7" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleForward}
+                  disabled={historyIndex >= viewHistory.length - 1}
+                  title="Navigate forward"
+                  aria-label="Navigate forward"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 disabled:hover:bg-transparent transition cursor-pointer"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
+                    <path d="M5 12h14" />
+                    <path d="m12 5 7 7-7 7" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSearchOpen(true)}
+                  title="Search (Ctrl+K)"
+                  aria-label="Search workspace"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"
+                >
+                  <Search className="w-[15px] h-[15px]" />
+                </button>
+              </div>
+              {effectiveThread ? (
+                <>
+                  {effectiveThread.spaceId && spacesList.find((x) => x.id === effectiveThread.spaceId) && (
+                    <>
+                      <button type="button" onClick={() => openSpace(effectiveThread.spaceId)} className="font-medium text-slate-500 hover:text-slate-900 truncate max-w-[160px]">
+                        {spacesList.find((x) => x.id === effectiveThread.spaceId).name}
+                      </button>
+                      <span className="text-slate-300">/</span>
+                    </>
+                  )}
+                  <span className="font-medium text-slate-800 truncate">{effectiveThread.title || 'New chat'}</span>
+                  {effectiveThread.pinned && <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-500 shrink-0">Pinned</span>}
+                </>
+              ) : activeView === 'space' && openSpaceId ? (
+                <span className="font-medium text-slate-800 truncate">{spacesList.find((x) => x.id === openSpaceId)?.name || 'Space'}</span>
+              ) : (
+                <span className="font-medium text-slate-500 capitalize">{activeView === 'home' ? 'Musaid AI' : activeView.replace(/-/g, ' ')}</span>
+              )}
+            </div>
+            <TopRightControls
+              thread={effectiveThread}
+              jobs={realJobs}
+              artifacts={realArtifacts}
+              modifiedFiles={activeModifiedFiles}
+              sideQuestions={activeSideQuestions}
+              plugins={marketplaceItems}
+              mcpServers={mcpServers}
+              onTogglePlugin={togglePluginInstall}
+              isRightSidebarOpen={isRightSidebarOpen}
+              isRightPaneExpanded={isRightPaneExpanded}
+              onToggleRightPane={() => setIsRightSidebarOpen((v) => !v)}
+              onToggleExpandRightPane={() => setIsRightPaneExpanded((v) => !v)}
+              onOpenPaneMode={openPaneMode}
+              onOpenReviewFile={openReviewFile}
+              onOpenArtifact={openOutput}
+              onOpenBrowserUrl={openBrowserUrl}
+              onOpenLocalFile={openLocalFile}
+              onOpenFullPlugins={() => navigateTo('plugins')}
+              onRenameChat={renameChat}
+              onPinChat={pinChat}
+              onArchiveChat={archiveChat}
+              onCopyChat={copyActiveChat}
+              unreadAlerts={unreadNotificationsCount}
+              isAlertsOpen={isNotificationsOpen}
+              onToggleAlerts={() => setIsNotificationsOpen((v) => !v)}
+              onOverlayChange={setTopOverlayOpen}
+            />
+          </header>
+
+          <div className="flex-1 flex min-w-0 min-h-0">
+            {/* ==================== CENTER WORKSPACE PANE ==================== */}
+            <main className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto">
           {/* VIEW: SPACE */}
           {activeView === 'space' && openSpaceId && (
             <SpaceView
               spaceId={openSpaceId}
               threads={chatThreads}
               library={realArtifacts}
-              effortBar={renderModelEffortApprovalBar('space')}
+              effortBar={renderModelEffortApprovalBar('space', 'top')}
+              renderPlusMenu={(handlers) => renderPlusMenu('top', handlers)}
               spaces={spacesList}
+              tools={realTools}
               owner={userProfile.name || 'Me'}
-              onStartChat={(text, sid) => { sendToChat(text, null, true, sid); navigateTo('ai-chat'); }}
-              onOpenChat={(tid) => { setActiveChatThreadId(tid); navigateTo('ai-chat'); }}
-              onDeleted={() => { reloadSpaces(); navigateTo('home'); }}
+              onOverlayChange={setSpaceOverlayOpen}
+              onEnableResearch={() => setResearchEnabled(true)}
+              onStartChat={async (text, sid, assistData) => {
+                const tid = await sendWithAssist(text, assistData, null, true, sid);
+                if (tid) navigateTo('ai-chat', { threadId: tid });
+              }}
+              onOpenChat={(tid) => { setActiveChatThreadId(tid); navigateTo('ai-chat', { threadId: tid }); }}
+              onRenameChat={renameChat}
+              onPinChat={pinChat}
+              onArchiveChat={archiveChat}
+              onMoveChat={setChatSpace}
+              onDeleteChat={deleteChat}
+              onDeleted={() => { reloadSpaces(); navigateTo('home', { spaceId: null, threadId: null }); }}
             />
           )}
 
@@ -1688,32 +2579,17 @@ export default function App() {
               {settingsTab === 'providers' && <Providers />}
 
               {settingsTab === 'observability' && (() => {
-                const metricsByRange = {
-                  Day: {
-                    tokens: '142.8K',
-                    credits: '$1.84',
-                    artifacts: 6,
-                    latency: '680 ms',
-                    bars: [25, 40, 65, 50, 85, 70, 90],
-                    labels: ['9am', '11am', '1pm', '3pm', '5pm', '7pm', '9pm']
-                  },
-                  Week: {
-                    tokens: '1.28M',
-                    credits: '$14.60',
-                    artifacts: 28,
-                    latency: '740 ms',
-                    bars: [45, 70, 60, 85, 95, 65, 80],
-                    labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-                  },
-                  Month: {
-                    tokens: '5.64M',
-                    credits: '$58.20',
-                    artifacts: 114,
-                    latency: '715 ms',
-                    bars: [55, 68, 82, 94],
-                    labels: ['Week 1', 'Week 2', 'Week 3', 'Week 4']
-                  }
-                }[obsTimeframe];
+                const rows = obsUsage || [];
+                const totalIn = rows.reduce((s, r) => s + Number(r.input_tokens || 0), 0);
+                const totalOut = rows.reduce((s, r) => s + Number(r.output_tokens || 0), 0);
+                const totalTok = totalIn + totalOut;
+                const totalCalls = rows.reduce((s, r) => s + Number(r.calls || 0), 0);
+                const totalErrs = rows.reduce((s, r) => s + Number(r.errors || 0), 0);
+                const totalCostAed = rows.reduce((s, r) => s + Number(r.cost_aed || 0), 0);
+                const avgLatency = rows.length ? Math.round(rows.reduce((s, r) => s + Number(r.avg_ms || 0) * Number(r.calls || 1), 0) / Math.max(1, totalCalls)) : 0;
+                const okPct = totalCalls ? (((totalCalls - totalErrs) / totalCalls) * 100).toFixed(1) : '100.0';
+                const fmtTok = (n) => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n);
+                const maxTok = Math.max(1, ...rows.map((r) => Number(r.input_tokens || 0) + Number(r.output_tokens || 0)));
 
                 return (
                   <div className="space-y-5 max-w-5xl">
@@ -1733,27 +2609,20 @@ export default function App() {
                           </button>
                         ))}
                       </div>
-
-                      <div className="flex items-center gap-2 bg-white/90 border border-indigo-100 px-3.5 py-1.5 rounded-xl shadow-2xs">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                        <span className="text-xs font-semibold text-slate-700">
-                          OTel Collector: {otelExportEnabled ? 'Streaming' : 'Paused'}
-                        </span>
-                        <button
-                          onClick={() => setOtelExportEnabled(!otelExportEnabled)}
-                          className="text-[11px] font-bold text-[#635BFF] hover:underline ml-1 cursor-pointer"
-                        >
-                          {otelExportEnabled ? 'Pause' : 'Enable'}
-                        </button>
-                      </div>
+                      <button
+                        onClick={reloadObs}
+                        className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/90 border border-indigo-100 text-[#635BFF] hover:bg-indigo-50 cursor-pointer transition"
+                      >
+                        Refresh telemetry
+                      </button>
                     </div>
 
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                       {[
-                        { label: `Tokens Used (${obsTimeframe})`, value: metricsByRange.tokens, sub: 'Input 68% · Output 32%' },
-                        { label: `Credits Consumed (${obsTimeframe})`, value: metricsByRange.credits, sub: 'Remaining balance: $85.40' },
-                        { label: `Artifacts Generated`, value: metricsByRange.artifacts, sub: 'Reports, Sheets & Apps' },
-                        { label: 'Avg P95 Latency', value: metricsByRange.latency, sub: '99.94% trace success' },
+                        { label: `Tokens Used (${obsTimeframe})`, value: fmtTok(totalTok), sub: `In ${fmtTok(totalIn)} · Out ${fmtTok(totalOut)}` },
+                        { label: `Spend (${obsTimeframe})`, value: `AED ${totalCostAed.toFixed(2)}`, sub: `${totalCalls} gateway call${totalCalls === 1 ? '' : 's'}` },
+                        { label: 'Artifacts Generated', value: realArtifacts.length, sub: `${realJobs.length} total agent jobs` },
+                        { label: 'Avg Latency', value: `${avgLatency} ms`, sub: `${okPct}% success (${totalErrs} errors)` },
                       ].map((kpi) => (
                         <div key={kpi.label} className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs">
                           <p className="text-[11px] font-medium text-slate-500 mb-1">{kpi.label}</p>
@@ -1763,123 +2632,171 @@ export default function App() {
                       ))}
                     </div>
 
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                      <div className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs flex flex-col justify-between">
-                        <div className="flex items-center justify-between mb-3">
-                          <h3 className="text-xs font-bold text-slate-900">
-                            Token Volume ({obsTimeframe})
-                          </h3>
-                          <span className="text-[10px] font-semibold text-[#635BFF] bg-indigo-50 px-2 py-0.5 rounded-full">OTel Metric</span>
-                        </div>
-                        <div className="flex items-end gap-2.5 h-32 pt-4 px-2">
-                          {metricsByRange.bars.map((val, idx) => (
-                            <div key={idx} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
-                              <div
-                                className="w-full bg-gradient-to-t from-[#635BFF] to-[#7C69EF] rounded-t-md transition-all duration-300"
-                                style={{ height: `${val}%` }}
-                              />
-                              <span className="text-[10px] text-slate-400 font-medium">
-                                {metricsByRange.labels[idx]}
-                              </span>
+                    <div className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs space-y-3">
+                      <h3 className="text-xs font-bold text-slate-900">Usage by Provider &amp; Gateway ({obsTimeframe})</h3>
+                      {rows.length === 0 ? (
+                        <p className="text-xs text-slate-400">No usage recorded in this timeframe yet.</p>
+                      ) : (
+                        rows.map((r, i) => {
+                          const tok = Number(r.input_tokens || 0) + Number(r.output_tokens || 0);
+                          const pct = Math.max(4, Math.round((tok / maxTok) * 100));
+                          return (
+                            <div key={(r.key || 'unknown') + '-' + (r.gateway || '') + '-' + i} className="space-y-1">
+                              <div className="flex justify-between text-[11px]">
+                                <span className="font-semibold text-slate-700">{r.key || '(default)'} <span className="text-slate-400 font-normal">· {r.gateway}</span></span>
+                                <span className="text-slate-500 font-mono">{r.calls} calls · {fmtTok(tok)} tok · AED {Number(r.cost_aed || 0).toFixed(3)} · {r.avg_ms || 0}ms</span>
+                              </div>
+                              <div className="h-1.5 bg-indigo-50 rounded-full overflow-hidden">
+                                <div className="h-full bg-gradient-to-r from-[#635BFF] to-[#7C69EF] rounded-full" style={{ width: `${pct}%` }} />
+                              </div>
                             </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs space-y-3">
-                        <h3 className="text-xs font-bold text-slate-900">Models Used</h3>
-                        {[
-                          { name: 'Opus 5.5', pct: 54, tokens: '691K tok', color: 'bg-[#635BFF]' },
-                          { name: 'Gemini 3 Flash', pct: 28, tokens: '358K tok', color: 'bg-sky-500' },
-                          { name: 'Claude 3.5 Sonnet', pct: 12, tokens: '154K tok', color: 'bg-[#7C69EF]' },
-                          { name: 'GPT-4o', pct: 6, tokens: '77K tok', color: 'bg-emerald-500' },
-                        ].map((m) => (
-                          <div key={m.name} className="space-y-1">
-                            <div className="flex justify-between text-[11px]">
-                              <span className="font-semibold text-slate-700">{m.name}</span>
-                              <span className="text-slate-400">{m.tokens} ({m.pct}%)</span>
-                            </div>
-                            <div className="h-1.5 bg-indigo-50 rounded-full overflow-hidden">
-                              <div className={`h-full ${m.color} rounded-full`} style={{ width: `${m.pct}%` }} />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs space-y-3">
-                        <h3 className="text-xs font-bold text-slate-900">Usage by Task Type</h3>
-                        {[
-                          { task: 'Artifact Generation', pct: 42, color: 'bg-pink-500' },
-                          { task: 'Ask Anything & Research', pct: 31, color: 'bg-[#635BFF]' },
-                          { task: 'Browser Copilot & Autofill', pct: 17, color: 'bg-amber-500' },
-                          { task: 'Scheduled Automations', pct: 10, color: 'bg-emerald-500' },
-                        ].map((t) => (
-                          <div key={t.task} className="space-y-1">
-                            <div className="flex justify-between text-[11px]">
-                              <span className="font-semibold text-slate-700">{t.task}</span>
-                              <span className="text-slate-400">{t.pct}%</span>
-                            </div>
-                            <div className="h-1.5 bg-indigo-50 rounded-full overflow-hidden">
-                              <div className={`h-full ${t.color} rounded-full`} style={{ width: `${t.pct}%` }} />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                          );
+                        })
+                      )}
                     </div>
 
                     <div className="bg-slate-900 text-slate-200 rounded-2xl p-4 border border-slate-800 shadow-sm">
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                         <div className="flex items-center gap-2">
                           <Terminal className="w-4 h-4 text-emerald-400" />
-                          <h3 className="text-xs font-bold text-white">
-                            OpenTelemetry (OTel) Basic Telemetry Stream
-                          </h3>
+                          <h3 className="text-xs font-bold text-white">OpenTelemetry (OTel) Recent Spans</h3>
                         </div>
-                        <span className="text-[10px] font-mono text-slate-400">
-                          service.name=musaid-ai-harness · otlp/http:4318
-                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">{realTraces.length} spans stored locally in osar.db</span>
                       </div>
-
-                      <div className="overflow-x-auto">
+                      <div className="overflow-x-auto max-h-64 overflow-y-auto">
                         <table className="w-full text-left text-[11px] font-mono">
                           <thead>
                             <tr className="text-slate-400 border-b border-slate-800">
-                              <th className="py-1.5 pr-3">Trace ID</th>
-                              <th className="py-1.5 pr-3">Span Operation</th>
-                              <th className="py-1.5 pr-3">Model</th>
+                              <th className="py-1.5 pr-3">Trace</th>
+                              <th className="py-1.5 pr-3">Operation</th>
+                              <th className="py-1.5 pr-3">Kind</th>
                               <th className="py-1.5 pr-3">Tokens</th>
                               <th className="py-1.5 pr-3">Duration</th>
                               <th className="py-1.5">Status</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-800/80">
-                            {[
-                              { id: 'tr_9f82a1c', op: 'artifact.generate.report', model: 'opus-5.5', tok: '4,120', dur: '820ms', status: 'OK' },
-                              { id: 'tr_7c41b0e', op: 'browser.linkedin.extract', model: 'gemini-3-flash', tok: '1,490', dur: '410ms', status: 'OK' },
-                              { id: 'tr_3e19d8f', op: 'schedule.daily_jobs.run', model: 'claude-3.5-sonnet', tok: '2,840', dur: '690ms', status: 'OK' },
-                              { id: 'tr_1a05c4b', op: 'harness.memory.sync', model: 'opus-5.5', tok: '610', dur: '295ms', status: 'OK' },
-                            ].map((span) => (
-                              <tr key={span.id} className="hover:bg-slate-800/40">
-                                <td className="py-2 pr-3 text-indigo-400">{span.id}</td>
-                                <td className="py-2 pr-3 text-slate-200">{span.op}</td>
-                                <td className="py-2 pr-3 text-amber-300">{span.model}</td>
-                                <td className="py-2 pr-3 text-slate-300">{span.tok}</td>
-                                <td className="py-2 pr-3 text-slate-400">{span.dur}</td>
-                                <td className="py-2">
-                                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px]">
-                                    {span.status}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
+                            {realTraces.length === 0 ? (
+                              <tr><td colSpan={6} className="py-4 text-center text-slate-500">No spans recorded yet.</td></tr>
+                            ) : (
+                              realTraces.slice(0, 30).map((sp) => {
+                                const attrs = sp.attrs || {};
+                                const inT = attrs['gen_ai.usage.input_tokens'];
+                                const outT = attrs['gen_ai.usage.output_tokens'];
+                                const tokLabel = inT != null || outT != null ? `${inT ?? 0}/${outT ?? 0}` : '—';
+                                return (
+                                  <tr key={sp.trace_id + '-' + sp.span_id} className="hover:bg-slate-800/40">
+                                    <td className="py-1.5 pr-3 text-indigo-400">{String(sp.trace_id || '').slice(0, 10)}</td>
+                                    <td className="py-1.5 pr-3 text-slate-200">{sp.name}</td>
+                                    <td className="py-1.5 pr-3 text-amber-300">{sp.kind}</td>
+                                    <td className="py-1.5 pr-3 text-slate-300">{tokLabel}</td>
+                                    <td className="py-1.5 pr-3 text-slate-400">{sp.duration_ms ?? 0}ms</td>
+                                    <td className="py-1.5">
+                                      <span className={`px-1.5 py-0.5 rounded text-[10px] ${sp.status === 'error' ? 'bg-rose-500/20 text-rose-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
+                                        {sp.status || 'ok'}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
                           </tbody>
                         </table>
                       </div>
                     </div>
+
+                    {realAudit && (
+                      <div className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs">
+                        <div className="flex items-center justify-between mb-3">
+                          <h3 className="text-xs font-bold text-slate-900">Tamper-Evident Audit Log</h3>
+                          <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${realAudit.chain_ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+                            Hash chain: {realAudit.chain_ok ? 'Intact' : 'BROKEN'} · {realAudit.entries} entries
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                          <table className="w-full text-left text-[11px]">
+                            <thead>
+                              <tr className="text-slate-400 border-b border-indigo-100">
+                                <th className="py-1.5 pr-3">When</th>
+                                <th className="py-1.5 pr-3">Actor</th>
+                                <th className="py-1.5 pr-3">Action</th>
+                                <th className="py-1.5">Target</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-indigo-50">
+                              {(realAudit.log || []).slice(0, 25).map((a, i) => (
+                                <tr key={a.seq ?? i}>
+                                  <td className="py-1.5 pr-3 text-slate-500 whitespace-nowrap">{a.at ? new Date(a.at).toLocaleString() : ''}</td>
+                                  <td className="py-1.5 pr-3 font-mono text-slate-700">{a.actor}</td>
+                                  <td className="py-1.5 pr-3 font-semibold text-[#635BFF]">{a.action}</td>
+                                  <td className="py-1.5 text-slate-500 font-mono truncate max-w-xs">{a.target}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Phase 4: Training Trajectories & Neural Embedder */}
+                    <div className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-xs font-bold text-slate-900">Training Trajectories &amp; Neural Embedder</h3>
+                          <p className="text-[11px] text-slate-500">PII-redacted SFT &amp; DPO dataset capture + local/cloud neural embeddings</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const r = await api.memReembed(100);
+                                setTrajExportMsg(`Re-embedded ${r.updated} memories (${r.stale} stale left).`);
+                                reloadTrainingAndEmbedder();
+                              } catch (e) { setTrajExportMsg(String(e)); }
+                            }}
+                            className="text-[11px] font-semibold px-3 py-1.5 rounded-xl border border-indigo-100 hover:bg-indigo-50 text-slate-700 cursor-pointer"
+                          >
+                            Re-embed Stale
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const r = await api.trajectoryExport();
+                                setTrajExportMsg(`Exported ${r.sft_count} SFT & ${r.dpo_count} DPO rows to ${r.dir}`);
+                                reloadTrainingAndEmbedder();
+                              } catch (e) { setTrajExportMsg(String(e)); }
+                            }}
+                            className="text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#7C69EF] to-[#635BFF] text-white cursor-pointer"
+                          >
+                            Export SFT &amp; DPO JSONL
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                        <div className="rounded-xl bg-[#FAF9FE] border border-indigo-100/70 p-2.5">
+                          <div className="text-[10px] font-semibold text-slate-400 uppercase">Trajectories</div>
+                          <div className="text-sm font-bold text-slate-900 mt-0.5">{trajStats?.total ?? 0}</div>
+                        </div>
+                        <div className="rounded-xl bg-[#FAF9FE] border border-indigo-100/70 p-2.5">
+                          <div className="text-[10px] font-semibold text-slate-400 uppercase">DPO Pairs</div>
+                          <div className="text-sm font-bold text-[#635BFF] mt-0.5">{trajStats?.dpo_pairs ?? 0}</div>
+                        </div>
+                        <div className="rounded-xl bg-[#FAF9FE] border border-indigo-100/70 p-2.5">
+                          <div className="text-[10px] font-semibold text-slate-400 uppercase">Neural Embedder</div>
+                          <div className="text-xs font-mono font-bold text-slate-900 mt-1 truncate">{embedderStatus?.model || 'hash-fallback'}</div>
+                        </div>
+                        <div className="rounded-xl bg-[#FAF9FE] border border-indigo-100/70 p-2.5">
+                          <div className="text-[10px] font-semibold text-slate-400 uppercase">Stale Vectors</div>
+                          <div className="text-sm font-bold text-slate-900 mt-0.5">{embedderStatus?.stale ?? 0}</div>
+                        </div>
+                      </div>
+                      {trajExportMsg && <p className="text-[11px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-xl px-3 py-1.5">{trajExportMsg}</p>}
+                    </div>
                   </div>
                 );
               })()}
-
               {/* TAB 3: CORE HARNESS MARKDOWN */}
               {settingsTab === 'core' && (
                 <div className="max-w-4xl space-y-4">
@@ -1905,9 +2822,14 @@ export default function App() {
                     </div>
 
                     <button
-                      onClick={() => {
-                        setCoreSavedNotice(true);
-                        setTimeout(() => setCoreSavedNotice(false), 1800);
+                      onClick={async () => {
+                        try {
+                          await api.coreFileSave(activeCoreFile, coreFiles[activeCoreFile] || '');
+                          setCoreSavedNotice(true);
+                          setTimeout(() => setCoreSavedNotice(false), 1800);
+                        } catch (e) {
+                          alert('Could not save ' + activeCoreFile + ': ' + e);
+                        }
                       }}
                       className="flex items-center gap-1.5 bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-sm shadow-indigo-500/20 transition cursor-pointer"
                     >
@@ -1945,21 +2867,21 @@ export default function App() {
           {/* VIEW 1: HOME AI DASHBOARD */}
           {activeView === 'home' && (
             <div
-              className="flex-1 flex flex-col justify-between p-4 sm:p-6 relative overflow-hidden"
+              className="flex-1 flex flex-col justify-between p-4 sm:p-6 relative overflow-y-auto"
               style={UNIFIED_CANVAS_BG}
             >
               {/* Center Hero Prompt Box */}
-              <div className="max-w-2xl w-full mx-auto my-auto py-8 flex flex-col items-center text-center z-10">
-                <WokSpaceLogo className="w-11 h-9 mb-3 drop-shadow-xs" />
-                <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+              <div className="max-w-2xl w-full mx-auto my-auto py-6 flex flex-col items-center text-center z-10">
+                <WokSpaceLogo className="w-12 h-12 mx-auto mb-3 drop-shadow-sm" />
+                <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">
                   {dynamicGreeting.headline}
                 </h1>
-                <p className="text-xs sm:text-sm text-slate-500 mt-1 mb-6">
+                <p className="text-xs sm:text-sm text-slate-500 mt-1 mb-5">
                   {dynamicGreeting.subline}
                 </p>
 
                 {/* Mode Tabs Pill Bar */}
-                <div className="inline-flex flex-wrap items-center justify-center gap-1 bg-white/85 backdrop-blur-md p-1.5 rounded-2xl shadow-sm border border-white mb-3">
+                <div className="inline-flex flex-wrap items-center justify-center gap-1 bg-white/90 backdrop-blur-md p-1 rounded-full border border-[#e6e7f0] shadow-2xs mb-3.5">
                   {[
                     { label: 'Ask Anything', icon: Sparkles },
                     { label: 'Create', icon: PenTool },
@@ -1973,10 +2895,10 @@ export default function App() {
                       <button
                         key={tab.label}
                         onClick={() => setActivePromptTab(tab.label)}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all ${
+                        className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all ${
                           active
-                            ? 'bg-indigo-50 text-[#635BFF] border border-indigo-200/80 shadow-2xs font-semibold'
-                            : 'text-slate-600 hover:bg-slate-100/70'
+                            ? 'm-active-tint text-[#6d57ff] border border-[#e6e7f0] font-semibold'
+                            : 'text-slate-600 hover:bg-[#f6f6fb]'
                         }`}
                       >
                         <TabIcon className="w-3.5 h-3.5" />
@@ -1986,509 +2908,215 @@ export default function App() {
                   })}
                 </div>
 
-                {/* Main Prompt Input Card */}
-                <div className="w-full bg-white rounded-2xl shadow-lg shadow-indigo-500/5 border border-indigo-100/80 p-4 text-left">
-                  <textarea
-                    rows={2}
-                    value={promptInput}
-                    onChange={(e) => setPromptInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        handleHomeGenerate();
-                      }
-                    }}
-                    placeholder={`Type your ${activePromptTab.toLowerCase()} request here...`}
-                    className="w-full resize-none border-0 focus:outline-none text-sm text-slate-800 placeholder:text-slate-400 bg-transparent"
-                  />
-
-                  <div className="flex items-center justify-between pt-2 mt-1 border-t border-indigo-50">
-                    <button
-                      onClick={() => navigateTo('files')}
-                      className="w-7 h-7 rounded-full bg-indigo-50/70 hover:bg-indigo-100 flex items-center justify-center text-[#635BFF] transition"
-                      title="Attach Context File"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() =>
-                          setPromptInput('Create a step-by-step plan to get a job in Dubai with ATS optimized resume.')
+                {/* Main Prompt Input Card with Subtle 1px ClickUp × Dawn Gradient Ring */}
+                <div className="relative z-30 w-full m-composer-ring text-left">
+                  <div className="m-composer-inner p-4">
+                    <ComposerPalette
+                      trigger={homeAssist.trigger}
+                      placement="bottom"
+                      threads={chatThreads}
+                      activeThreadId={activeChatThreadId}
+                      spaces={spacesList}
+                      tools={realTools}
+                      onPickSlash={homeAssist.onPickSlash}
+                      onPickMention={homeAssist.onPickMention}
+                      onClose={() => homeAssist.setTrigger(null)}
+                      selectedIndex={homeAssist.selectedIndex}
+                      onCountChange={(c) => { homeAssist.countRef.current = c; }}
+                      onSelectByIndexRef={homeAssist.selectByIndexRef}
+                    />
+                    <ComposerActiveChips
+                      activeSlash={homeAssist.activeSlash}
+                      onClearSlash={() => homeAssist.setActiveSlash(null)}
+                      mentions={homeAssist.mentions}
+                      onRemoveMention={(mid) => homeAssist.setMentions((prev) => prev.filter((m) => m.id !== mid))}
+                      attachedFiles={attachedFiles}
+                      onRemoveFile={(idx) => setAttachedFiles((prev) => prev.filter((_, i) => i !== idx))}
+                      designSystem={designSystem}
+                      onClearDesignSystem={() => setDesignSystem(null)}
+                      researchEnabled={researchEnabled}
+                      onClearResearch={() => setResearchEnabled(false)}
+                    />
+                    <textarea
+                      ref={homeInputRef}
+                      rows={2}
+                      value={promptInput}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setPromptInput(v);
+                        autoResizeTextarea(e.target, 240);
+                        homeAssist.syncTrigger(v, e.target.selectionStart);
+                      }}
+                      onClick={(e) => homeAssist.syncTrigger(e.currentTarget.value, e.currentTarget.selectionStart)}
+                      onKeyUp={(e) => {
+                        if (!['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+                          homeAssist.syncTrigger(e.currentTarget.value, e.currentTarget.selectionStart);
                         }
-                        className="p-2 rounded-xl text-slate-400 hover:text-[#635BFF] hover:bg-indigo-50/60 transition"
-                        title="Voice / Fill Sample"
-                      >
-                        <Mic className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => setActivePromptTab('Analyse')}
-                        className="p-2 rounded-xl text-slate-400 hover:text-[#635BFF] hover:bg-indigo-50/60 transition"
-                        title="Prompt Settings"
-                      >
-                        <SlidersHorizontal className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => handleHomeGenerate()}
-                        disabled={!promptInput.trim()}
-                        aria-label="Send"
-                        title="Send (Enter)"
-                        className="w-8 h-8 rounded-full bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 disabled:opacity-40 text-white flex items-center justify-center shadow-md shadow-indigo-500/20 transition cursor-pointer"
-                      >
-                        <ArrowUp className="w-4 h-4" />
-                      </button>
+                      }}
+                      onKeyDown={(e) => {
+                        if (homeAssist.handleKeyDown(e)) return;
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          handleHomeGenerate();
+                        }
+                      }}
+                      placeholder={
+                        homeAssist.activeSlash
+                          ? `${homeAssist.activeSlash.cmd}: ${homeAssist.activeSlash.desc}`
+                          : `Type your ${activePromptTab.toLowerCase()} request here... (/ for commands, @ to mention)`
+                      }
+                      className="w-full resize-none border-0 focus:outline-none text-sm text-slate-800 placeholder:text-slate-400 bg-transparent max-h-60 overflow-y-auto leading-relaxed"
+                    />
+
+                    <div className="flex items-center justify-between pt-2 mt-1 border-t border-[#e6e7f0]">
+                      {renderPlusMenu('bottom')}
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() =>
+                            setPromptInput('Create a step-by-step plan to get a job in Dubai with ATS optimized resume.')
+                          }
+                          className="p-2 rounded-xl text-slate-400 hover:text-[#6d57ff] hover:bg-[#f6f6fb] transition"
+                          title="Voice / Fill Sample"
+                        >
+                          <Mic className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => setActivePromptTab('Analyse')}
+                          className="p-2 rounded-xl text-slate-400 hover:text-[#6d57ff] hover:bg-[#f6f6fb] transition"
+                          title="Prompt Settings"
+                        >
+                          <SlidersHorizontal className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleHomeGenerate()}
+                          disabled={!promptInput.trim() && !homeAssist.activeSlash && !homeAssist.mentions.length}
+                          aria-label="Send"
+                          title="Send (Enter)"
+                          className="w-8 h-8 rounded-full m-brand-btn hover:opacity-95 disabled:opacity-40 flex items-center justify-center shadow-xs transition cursor-pointer"
+                        >
+                          <ArrowUp className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Model, Effort & Approval Selector Pills */}
-                {renderModelEffortApprovalBar('home')}
+                {/* Model, Effort & Approval Selector Pills below prompt */}
+                {renderModelEffortApprovalBar('home', 'bottom')}
 
-                {/* Try These Examples */}
-                <div className="w-full mt-4 text-left">
-                  <p className="text-[11px] font-medium text-slate-500 mb-2 px-1">
-                    Try these examples:
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {[
-                      { icon: '💼', text: 'Create a Dubai job search plan' },
-                      { icon: '📄', text: 'Summarize this PDF' },
-                      { icon: '🚀', text: 'Build a roadmap' }
-                    ].map((ex) => (
-                      <button
-                        key={ex.text}
-                        onClick={() => handleHomeGenerate(ex.text)}
-                        className="flex items-center gap-1.5 bg-white/90 hover:bg-white text-slate-700 hover:text-[#635BFF] text-xs font-medium px-3 py-1.5 rounded-full border border-white shadow-2xs transition cursor-pointer"
-                      >
-                        <span>{ex.icon}</span>
-                        <span>{ex.text}</span>
-                      </button>
-                    ))}
+                {/* Recent 3 Artifacts + View All button below prompt */}
+                <div className="w-full mt-7 text-left">
+                  <div className="flex items-center justify-between mb-2.5 px-0.5">
+                    <h2 className="text-xs font-semibold text-slate-800">Recent artifacts</h2>
+                    <button
+                      onClick={() => navigateTo('artifacts')}
+                      className="flex items-center gap-1 text-xs font-medium text-[#6d57ff] hover:underline transition cursor-pointer"
+                    >
+                      <span>View all</span>
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
                   </div>
-                </div>
-              </div>
 
-              {/* Recent Artifacts Carousel */}
-              <div className="max-w-3xl w-full mx-auto pt-4 z-10">
-                <div className="flex items-center justify-between mb-2.5">
-                  <h2 className="text-xs font-bold text-slate-800">Recent artifacts</h2>
-                  <button
-                    onClick={() => navigateTo('artifacts')}
-                    className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-[#635BFF] transition"
-                  >
-                    <span>View all</span>
-                    <ArrowRight className="w-3 h-3" />
-                  </button>
+                  {realArtifacts.length === 0 ? (
+                    <p className="text-xs text-slate-400 px-1">Nothing yet. Ask for a chart, slides, a doc or a web page and it shows up here.</p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {[...realArtifacts].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 3).map((art) => (
+                        <button
+                          key={art.job + art.file}
+                          onClick={() => openOutput(art)}
+                          className="text-left bg-white/95 hover:bg-white rounded-xl p-2.5 border border-[#e6e7f0] shadow-2xs hover:shadow-sm transition cursor-pointer group"
+                          title={art.title}
+                        >
+                          <Thumb item={art} className="h-16 mb-2" />
+                          <div className="flex items-center justify-between gap-1 px-0.5">
+                            <span className="text-[11.5px] font-medium text-slate-800 truncate group-hover:text-[#6d57ff]">{art.file.split('/').pop()}</span>
+                            <span className="text-[10px] text-slate-400 shrink-0">{TYPE_LABEL[KIND(art.file)]}</span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-
-                {realArtifacts.length === 0 ? (
-                  <p className="text-[11px] text-slate-400 px-1">Nothing yet. Ask for a chart, slides, a doc or a web page and it shows up here.</p>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {[...realArtifacts].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 4).map((art) => (
-                      <button
-                        key={art.job + art.file}
-                        onClick={() => openOutput(art)}
-                        className="text-left bg-white/90 hover:bg-white rounded-xl p-2 border border-white shadow-xs hover:shadow-md transition cursor-pointer group"
-                        title={art.title}
-                      >
-                        <Thumb item={art} className="h-16 mb-2" />
-                        <div className="flex items-center justify-between gap-1 px-0.5">
-                          <span className="text-[11px] font-semibold text-slate-800 truncate group-hover:text-[#635BFF]">{art.file.split('/').pop()}</span>
-                          <span className="text-[9px] text-slate-400 shrink-0">{TYPE_LABEL[KIND(art.file)]}</span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             </div>
           )}
 
-          {/* VIEW: ARTIFACTS STUDIO */}
+          {/* VIEW: ARTIFACTS (real outputs written by agents) */}
           {activeView === 'artifacts' && (() => {
-            const filteredArtifacts = artifactsList
-              .filter((art) => artifactOwnerTab === 'All' || art.owner === artifactOwnerTab)
-              .filter((art) => artifactCategoryFilter === 'All' || art.category === artifactCategoryFilter)
-              .filter((art) => {
-                const sq = artifactSearchQuery.trim().toLowerCase();
-                if (!sq) return true;
-                return (
-                  art.title.toLowerCase().includes(sq) ||
-                  art.category.toLowerCase().includes(sq) ||
-                  art.summary.toLowerCase().includes(sq)
-                );
-              })
-              .sort((a, b) => {
-                if (artifactSortBy === 'az') return a.title.localeCompare(b.title);
-                if (artifactSortBy === 'za') return b.title.localeCompare(a.title);
-                return a.timestamp - b.timestamp;
-              });
-
-            const totalArtifactPages = Math.max(1, Math.ceil(filteredArtifacts.length / artifactsPerPage));
-            const safeArtifactPage = Math.min(artifactPage, totalArtifactPages);
-            const paginatedArtifacts = filteredArtifacts.slice(
-              (safeArtifactPage - 1) * artifactsPerPage,
-              safeArtifactPage * artifactsPerPage
-            );
-
-            const makeNewTiles = [
-              { label: 'Docs', sub: '', bg: 'bg-indigo-100/90', iconColor: 'text-[#635BFF]', icon: FileText },
-              { label: 'Slides', sub: '', bg: 'bg-amber-100/80', iconColor: 'text-amber-700', icon: Presentation },
-              { label: 'Sheets', sub: '', badge: 'Beta', bg: 'bg-emerald-100/80', iconColor: 'text-emerald-700', icon: Table },
-              { label: 'Design', sub: '', bg: 'bg-violet-100/90', iconColor: 'text-[#7C69EF]', icon: Palette },
-              { label: 'Data', sub: '', bg: 'bg-rose-100/80', iconColor: 'text-rose-700', icon: BarChart3 },
-              { label: 'Whiteboard', sub: '', badge: 'Beta', bg: 'bg-pink-100/80', iconColor: 'text-pink-700', icon: Shapes },
-              { label: 'HubSpot Home', sub: 'HubSpot', bg: 'bg-orange-100/80', iconColor: 'text-orange-600', icon: Plug },
-            ];
-
+            const all = realArtifacts.map((a) => ({ ...a, key: a.job + '/' + a.file, name: a.file.split('/').pop(), category: artKind(a.file) }));
+            const sq = artifactSearchQuery.trim().toLowerCase();
+            const filtered = all
+              .filter((a) => artifactCategoryFilter === 'All' || a.category === artifactCategoryFilter)
+              .filter((a) => !sq || a.name.toLowerCase().includes(sq) || String(a.title || '').toLowerCase().includes(sq))
+              .sort((a, b) => artifactSortBy === 'az' ? a.name.localeCompare(b.name) : artifactSortBy === 'za' ? b.name.localeCompare(a.name) : (b.at || 0) - (a.at || 0));
+            const doRename = async (a) => {
+              const nn = (artRename?.value || '').trim();
+              setArtRename(null);
+              if (!nn || nn === a.name) return;
+              try { await api.artifactRename(a.job, a.file, nn); } catch (err) { alert(String(err)); }
+            };
+            const doDelete = async (a) => {
+              if (!confirm(`Delete ${a.name}? This removes the file.`)) return;
+              try { await api.artifactDelete(a.job, a.file); } catch (err) { alert(String(err)); }
+            };
+            const tiles = [['Docs', FileText], ['Slides', Presentation], ['Sheets', Table], ['Design', Palette], ['Data', BarChart3]];
             return (
-              <div
-                className="flex-1 flex flex-col justify-between p-5 sm:p-7 overflow-y-auto"
-                style={UNIFIED_CANVAS_BG}
-              >
+              <div className="flex-1 flex flex-col justify-between p-5 sm:p-7 overflow-y-auto" style={UNIFIED_CANVAS_BG}>
                 <div className="max-w-5xl w-full mx-auto">
-                  {/* Top Title + Pagination Controls */}
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                    <div className="flex items-center gap-2.5">
-                      <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-                        Artifacts
-                      </h1>
-                    </div>
-
-                    {/* Top Pagination Controls */}
-                    <div className="flex items-center gap-2 bg-white/90 backdrop-blur-md border border-indigo-100/90 rounded-xl px-2.5 py-1 shadow-2xs text-xs">
-                      <span className="text-[11px] font-medium text-slate-500">
-                        Page <strong className="text-slate-800">{safeArtifactPage}</strong> of{' '}
-                        <strong className="text-slate-800">{totalArtifactPages}</strong>
-                      </span>
-                      <div className="h-3.5 w-px bg-indigo-100" />
-                      <button
-                        onClick={() => setArtifactPage((p) => Math.max(1, p - 1))}
-                        disabled={safeArtifactPage <= 1}
-                        className="p-1 rounded-lg hover:bg-indigo-50 text-slate-600 disabled:opacity-35 cursor-pointer"
-                        title="Previous Page"
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                      {Array.from({ length: totalArtifactPages }, (_, idx) => idx + 1).map((pg) => (
-                        <button
-                          key={pg}
-                          onClick={() => setArtifactPage(pg)}
-                          className={`w-6 h-6 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                            safeArtifactPage === pg
-                              ? 'bg-gradient-to-r from-[#7C69EF] to-[#635BFF] text-white shadow-2xs'
-                              : 'text-slate-600 hover:bg-indigo-50'
-                          }`}
-                        >
-                          {pg}
-                        </button>
-                      ))}
-                      <button
-                        onClick={() => setArtifactPage((p) => Math.min(totalArtifactPages, p + 1))}
-                        disabled={safeArtifactPage >= totalArtifactPages}
-                        className="p-1 rounded-lg hover:bg-indigo-50 text-slate-600 disabled:opacity-35 cursor-pointer"
-                        title="Next Page"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Filter Tabs + Search, Filter, Sort & Layout Controls */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-                    <div className="inline-flex items-center gap-1 bg-white/85 backdrop-blur-md p-1 rounded-2xl border border-white shadow-2xs">
-                      {['All', 'Yours', 'Shared with you'].map((tab) => {
-                        const active = artifactOwnerTab === tab;
-                        return (
-                          <button
-                            key={tab}
-                            onClick={() => {
-                              setArtifactOwnerTab(tab);
-                              setArtifactPage(1);
-                            }}
-                            className={`px-3 py-1 rounded-xl text-xs font-medium transition cursor-pointer ${
-                              active
-                                ? 'bg-indigo-50 text-[#635BFF] border border-indigo-200/80 font-semibold shadow-2xs'
-                                : 'text-slate-600 hover:bg-slate-100/70'
-                            }`}
-                          >
-                            {tab}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Search Bar, Category Filter, Sort & View Toggle */}
+                    <h1 className="text-xl font-bold text-slate-900 tracking-tight">Artifacts <span className="text-xs font-medium text-slate-400">· {all.length} output{all.length === 1 ? '' : 's'} from your agents</span></h1>
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="relative">
                         <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={artifactSearchQuery}
-                          onChange={(e) => {
-                            setArtifactSearchQuery(e.target.value);
-                            setArtifactPage(1);
-                          }}
-                          placeholder="Search artifacts..."
-                          className="bg-white/90 border border-indigo-100/90 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#635BFF] w-44 sm:w-52 shadow-2xs"
-                        />
+                        <input type="text" value={artifactSearchQuery} onChange={(e) => setArtifactSearchQuery(e.target.value)} placeholder="Search artifacts..." className="bg-white/90 border border-indigo-100/90 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#635BFF] w-44 sm:w-52 shadow-2xs" />
                       </div>
-
-                      <div className="flex items-center gap-1 bg-white/90 border border-indigo-100/90 rounded-xl px-2.5 py-1.5 text-xs text-slate-700 shadow-2xs">
-                        <FilterIcon className="w-3 h-3 text-[#635BFF]" />
-                        <select
-                          value={artifactCategoryFilter}
-                          onChange={(e) => {
-                            setArtifactCategoryFilter(e.target.value);
-                            setArtifactPage(1);
-                          }}
-                          className="bg-transparent text-xs font-medium text-slate-700 focus:outline-none cursor-pointer"
-                        >
-                          <option value="All">All Types</option>
-                          <option value="Docs">Docs</option>
-                          <option value="Design">Design</option>
-                          <option value="Design System">Design System</option>
-                          <option value="Sheets">Sheets</option>
-                          <option value="Slides">Slides</option>
-                          <option value="Data">Data</option>
-                          <option value="Whiteboard">Whiteboard</option>
-                        </select>
-                      </div>
-
-                      <div className="flex items-center gap-1 bg-white/90 border border-indigo-100/90 rounded-xl px-2.5 py-1.5 text-xs text-slate-700 shadow-2xs">
-                        <ArrowUpDown className="w-3 h-3 text-[#635BFF]" />
-                        <select
-                          value={artifactSortBy}
-                          onChange={(e) => setArtifactSortBy(e.target.value)}
-                          className="bg-transparent text-xs font-medium text-slate-700 focus:outline-none cursor-pointer"
-                        >
-                          <option value="recent">Recent</option>
-                          <option value="az">Name (A–Z)</option>
-                          <option value="za">Name (Z–A)</option>
-                        </select>
-                      </div>
-
-                      <button
-                        onClick={() =>
-                          setArtifactViewLayout(artifactViewLayout === 'grid' ? 'list' : 'grid')
-                        }
-                        className="p-1.5 bg-white/90 border border-indigo-100/90 rounded-xl text-slate-600 hover:text-[#635BFF] hover:bg-indigo-50/50 cursor-pointer shadow-2xs"
-                        title="Toggle Grid / List View"
-                      >
-                        {artifactViewLayout === 'grid' ? (
-                          <List className="w-3.5 h-3.5" />
-                        ) : (
-                          <LayoutGrid className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-
-                      <button
-                        onClick={() =>
-                          handleCreateArtifact(null, 'Docs', `New Artifact ${artifactsList.length + 1}`)
-                        }
-                        className="p-1.5 bg-gradient-to-r from-[#7C69EF] to-[#635BFF] text-white rounded-xl hover:opacity-95 cursor-pointer shadow-xs"
-                        title="Create Blank Artifact"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
+                      <select value={artifactCategoryFilter} onChange={(e) => setArtifactCategoryFilter(e.target.value)} className="bg-white/90 border border-indigo-100/90 rounded-xl px-2.5 py-1.5 text-xs text-slate-700 shadow-2xs">
+                        {['All', 'Docs', 'Slides', 'Chart', 'Design', 'Sheets', 'Image', 'Files'].map((c) => <option key={c} value={c}>{c === 'All' ? 'All Types' : c}</option>)}
+                      </select>
+                      <select value={artifactSortBy} onChange={(e) => setArtifactSortBy(e.target.value)} className="bg-white/90 border border-indigo-100/90 rounded-xl px-2.5 py-1.5 text-xs text-slate-700 shadow-2xs">
+                        <option value="recent">Recent</option><option value="az">Name (A–Z)</option><option value="za">Name (Z–A)</option>
+                      </select>
                     </div>
                   </div>
 
-                  {/* "Make something new" Quick-Create Row */}
                   <div className="mb-6">
-                    <p className="text-xs font-semibold text-slate-600 mb-2.5">Make something new</p>
-                    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-8 gap-2.5">
-                      {makeNewTiles.map((tile) => {
-                        const TIcon = tile.icon;
-                        return (
-                          <button
-                            key={tile.label}
-                            onClick={() =>
-                              handleCreateArtifact(null, tile.label, `Untitled ${tile.label}`)
-                            }
-                            className="group text-left flex flex-col cursor-pointer"
-                          >
-                            <div
-                              className={`h-16 w-full rounded-2xl ${tile.bg} border border-white relative flex items-center justify-center shadow-2xs group-hover:scale-[1.03] group-hover:shadow-sm transition`}
-                            >
-                              {tile.badge && (
-                                <span className="absolute top-1.5 left-1.5 bg-white/90 text-[#635BFF] text-[9px] font-bold px-1.5 py-0.2 rounded-full">
-                                  {tile.badge}
-                                </span>
-                              )}
-                              {tile.label === 'HubSpot Home' ? (
-                                <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center shadow-2xs">
-                                  <TIcon className={`w-4 h-4 ${tile.iconColor}`} />
-                                </div>
-                              ) : (
-                                <TIcon className={`w-6 h-6 ${tile.iconColor}`} />
-                              )}
-                            </div>
-                            <span className="text-xs font-semibold text-slate-800 mt-1.5 truncate group-hover:text-[#635BFF]">
-                              {tile.label}
-                            </span>
-                            {tile.sub && (
-                              <span className="text-[10px] text-slate-400 leading-none">
-                                {tile.sub}
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-
-                      <button
-                        onClick={() =>
-                          handleCreateArtifact(null, 'Docs', `Custom Workspace ${artifactsList.length + 1}`)
-                        }
-                        className="h-16 rounded-2xl bg-white/80 hover:bg-white border border-indigo-100/90 flex items-center justify-center text-[#635BFF] transition cursor-pointer shadow-2xs"
-                        title="More Templates"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
+                    <p className="text-xs font-semibold text-slate-600 mb-2.5">Make something new (an agent builds it)</p>
+                    <div className="flex flex-wrap gap-2.5">
+                      {tiles.map(([label, TIcon]) => (
+                        <button key={label} disabled={artifactBusy || !artifactPrompt.trim()} onClick={() => handleCreateArtifact(null, label, artifactPrompt)} title={artifactPrompt.trim() ? `Create a ${label} from the prompt below` : 'Type what you want in the prompt below first'}
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/90 border border-indigo-100 text-xs font-semibold text-slate-700 hover:border-[#635BFF] hover:text-[#635BFF] disabled:opacity-40 transition cursor-pointer">
+                          <TIcon className="w-3.5 h-3.5" />{label}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
-                  {/* Selected Artifact Preview Drawer */}
-                  {selectedArtifact && (
-                    <div className="mb-5 bg-white/95 rounded-2xl p-4 border border-indigo-200 shadow-sm">
-                      <div className="flex items-center justify-between mb-1.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] font-bold text-[#635BFF] uppercase tracking-wider">
-                            {selectedArtifact.category}
-                          </span>
-                          <span className="text-slate-300">•</span>
-                          <span className="text-xs text-slate-400">{selectedArtifact.updated}</span>
-                        </div>
-                        <button
-                          onClick={() => setSelectedArtifact(null)}
-                          className="text-slate-400 hover:text-slate-600"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <h3 className="text-base font-bold text-slate-900 mb-1">
-                        {selectedArtifact.title}
-                      </h3>
-                      <p className="text-xs text-slate-600 leading-relaxed">
-                        {selectedArtifact.summary}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Artifacts Showcase Cards Grid */}
-                  {paginatedArtifacts.length === 0 ? (
+                  {filtered.length === 0 ? (
                     <div className="bg-white/90 rounded-2xl border border-dashed border-indigo-200 py-12 text-center text-xs text-slate-400">
-                      No artifacts match your current filter or search.
+                      {all.length === 0 ? 'No artifacts yet. Describe one below and an agent will build it.' : 'No artifacts match your filter or search.'}
                     </div>
                   ) : (
-                    <div
-                      className={
-                        artifactViewLayout === 'grid'
-                          ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
-                          : 'flex flex-col gap-3'
-                      }
-                    >
-                      {paginatedArtifacts.map((art) => (
-                        <div
-                          key={art.id}
-                          onClick={() => setSelectedArtifact(art)}
-                          className="bg-white/95 rounded-2xl border border-indigo-100/80 hover:border-indigo-300 shadow-2xs hover:shadow-md transition cursor-pointer overflow-hidden flex flex-col group"
-                        >
-                          {artifactViewLayout === 'grid' && (
-                            <div className="h-36 p-3 pb-0 relative overflow-hidden bg-gradient-to-b from-indigo-50/70 to-white">
-                              {art.previewStyle === 'doc-blank' && (
-                                <div className="h-full bg-indigo-100/70 rounded-t-xl p-3 pt-4">
-                                  <div className="bg-white h-full rounded-t-lg p-3 shadow-2xs border border-indigo-100/60">
-                                    <p className="font-semibold text-xs text-slate-800">Untitled</p>
-                                  </div>
-                                </div>
-                              )}
-
-                              {art.previewStyle === 'wokspace-brand' && (
-                                <div className="h-full bg-pink-100/60 rounded-t-xl p-3 pt-4">
-                                  <div className="bg-white h-full rounded-t-lg p-3 shadow-2xs border border-indigo-100/60 flex items-center justify-between gap-2">
-                                    <span className="font-bold text-xs text-slate-900">Musaid AI</span>
-                                    <div className="flex gap-1 h-12 flex-1">
-                                      <div className="flex-1 bg-gradient-to-br from-[#FF8A00] to-[#FF2E93] rounded-sm" />
-                                      <div className="w-4 bg-[#635BFF] rounded-sm" />
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-
-                              {art.previewStyle === 'onespace-doc' && (
-                                <div className="h-full bg-indigo-100/70 rounded-t-xl p-3 pt-4">
-                                  <div className="bg-white h-full rounded-t-lg p-3 shadow-2xs border border-indigo-100/60 text-left">
-                                    <p className="text-xs font-bold text-slate-900 leading-tight">
-                                      OneSpace — Macro Reverse-Engineering Blueprint
-                                    </p>
-                                    <p className="text-[9px] text-slate-400 mt-0.5">Nov 29, 2026</p>
-                                    <p className="text-[10px] font-bold text-[#635BFF] mt-1.5">Verdict</p>
-                                    <p className="text-[8px] text-slate-500 line-clamp-2">
-                                      Recreate Macro’s product model and patterns as OneSpace.
-                                    </p>
-                                  </div>
-                                </div>
-                              )}
-
-                              {art.previewStyle === 'clickup-ui' && (
-                                <div className="h-full bg-violet-100/70 rounded-t-xl p-3 pt-4">
-                                  <div className="bg-white h-full rounded-t-lg p-2.5 shadow-2xs border border-indigo-100/60 grid grid-cols-2 gap-1.5">
-                                    <div className="bg-indigo-50 rounded p-1.5 space-y-1">
-                                      <div className="h-1.5 w-2/3 bg-[#635BFF]/60 rounded" />
-                                      <div className="h-1.5 w-1/2 bg-slate-200 rounded" />
-                                    </div>
-                                    <div className="bg-amber-50 rounded p-1.5 space-y-1">
-                                      <div className="h-1.5 w-3/4 bg-amber-300 rounded" />
-                                      <div className="h-1.5 w-1/2 bg-slate-200 rounded" />
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-
-                              {art.previewStyle === 'sheet-grid' && (
-                                <div className="h-full bg-emerald-100/70 rounded-t-xl p-3 pt-4">
-                                  <div className="bg-white h-full rounded-t-lg p-2.5 shadow-2xs border border-indigo-100/60">
-                                    <p className="text-[10px] font-bold text-slate-800 mb-1.5">Untitled</p>
-                                    <div className="grid grid-cols-4 gap-1">
-                                      {Array.from({ length: 12 }).map((_, i) => (
-                                        <div key={i} className="h-2 bg-indigo-50 rounded-2xs" />
-                                      ))}
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-
-                              {art.previewStyle === 'site-review' && (
-                                <div className="h-full bg-purple-100/70 rounded-t-xl p-3 pt-4">
-                                  <div className="bg-white h-full rounded-t-lg p-3 shadow-2xs border border-indigo-100/60 flex flex-col justify-center text-center">
-                                    <p className="text-[10px] font-bold text-slate-900">
-                                      A chatbot answers. Musaid delivers.
-                                    </p>
-                                    <div className="mt-1.5 flex justify-center gap-1">
-                                      <span className="h-2 w-10 bg-[#635BFF] rounded-full" />
-                                      <span className="h-2 w-8 bg-indigo-100 rounded-full" />
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Card Footer Metadata */}
-                          <div className="p-3.5 flex items-center justify-between gap-2 bg-white">
-                            <div className="min-w-0">
-                              <h3 className="text-xs font-bold text-slate-900 truncate group-hover:text-[#635BFF] transition">
-                                {art.title}
-                              </h3>
-                              <p className="text-[11px] text-slate-500 mt-0.5">
-                                {art.category} · {art.updated}
-                              </p>
-                            </div>
-                            <span className="text-[10px] font-semibold text-[#635BFF] bg-indigo-50 px-2 py-0.5 rounded-full shrink-0">
-                              {art.owner}
-                            </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-artifacts-grid>
+                      {filtered.map((a) => (
+                        <div key={a.key} data-artifact={a.key} className="bg-white/95 rounded-2xl border border-indigo-100/80 hover:border-indigo-300 shadow-2xs hover:shadow-md transition overflow-hidden flex flex-col">
+                          <button onClick={() => openOutput(a)} className="text-left p-4 cursor-pointer">
+                            <span className="text-[10px] font-bold text-[#635BFF] bg-indigo-50 px-2 py-0.5 rounded-full">{a.category}</span>
+                            {artRename?.key === a.key ? (
+                              <input autoFocus value={artRename.value} onClick={(e) => e.stopPropagation()} onChange={(e) => setArtRename({ key: a.key, value: e.target.value })}
+                                onKeyDown={(e) => { if (e.key === 'Enter') doRename(a); if (e.key === 'Escape') setArtRename(null); }} onBlur={() => doRename(a)}
+                                className="mt-2 w-full border border-indigo-200 rounded-lg px-2 py-1 text-xs" />
+                            ) : (
+                              <h3 className="text-xs font-bold text-slate-900 mt-2 truncate">{a.name}</h3>
+                            )}
+                            <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{a.title}</p>
+                            <p className="text-[10px] text-slate-400 mt-1">{a.at ? new Date(a.at).toLocaleString() : ''}</p>
+                          </button>
+                          <div className="flex gap-1.5 px-4 pb-3 mt-auto">
+                            <button onClick={() => openOutput(a)} className="text-[11px] font-semibold px-2 py-1 rounded-lg border border-indigo-100 hover:bg-indigo-50 text-slate-600 cursor-pointer">Open</button>
+                            <button onClick={() => setArtRename({ key: a.key, value: a.name })} data-artifact-rename={a.key} className="text-[11px] font-semibold px-2 py-1 rounded-lg border border-indigo-100 hover:bg-indigo-50 text-slate-600 cursor-pointer">Rename</button>
+                            <button onClick={() => doDelete(a)} data-artifact-delete={a.key} className="text-[11px] font-semibold px-2 py-1 rounded-lg border border-rose-100 hover:bg-rose-50 text-rose-500 cursor-pointer">Delete</button>
                           </div>
                         </div>
                       ))}
@@ -2496,33 +3124,17 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Bottom Artifact Creation Prompt Box */}
                 <div className="max-w-3xl w-full mx-auto pt-6">
-                  <form
-                    onSubmit={(e) => handleCreateArtifact(e)}
-                    className="bg-white rounded-2xl border border-indigo-100/90 shadow-md shadow-indigo-500/5 px-4 py-2.5 flex items-center gap-2"
-                  >
+                  <form onSubmit={(e) => handleCreateArtifact(e)} className="bg-white rounded-2xl border border-indigo-100/90 shadow-md shadow-indigo-500/5 px-4 py-2.5 flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-[#635BFF] shrink-0" />
-                    <input
-                      type="text"
-                      value={artifactPrompt}
-                      onChange={(e) => setArtifactPrompt(e.target.value)}
-                      placeholder="Describe a new artifact to generate (Doc, Sheet, Slide, or App)..."
-                      className="flex-1 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent"
-                    />
-                    <button
-                      type="submit"
-                      className="bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 text-white text-xs font-semibold px-4 py-1.5 rounded-xl shadow-xs transition cursor-pointer shrink-0"
-                    >
-                      Create
-                    </button>
+                    <input type="text" value={artifactPrompt} onChange={(e) => setArtifactPrompt(e.target.value)} placeholder="Describe an artifact to build (chart, slide deck, doc, prototype)..." className="flex-1 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent" />
+                    <button type="submit" disabled={artifactBusy} className="bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 disabled:opacity-50 text-white text-xs font-semibold px-4 py-1.5 rounded-xl shadow-xs transition cursor-pointer shrink-0">Create</button>
                   </form>
                   {renderModelEffortApprovalBar('artifacts')}
                 </div>
               </div>
             );
           })()}
-
           {/* VIEW: SCHEDULED JOBS & TEMPLATES */}
           {activeView === 'scheduled' && (
             <div
@@ -2541,63 +3153,119 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Active Scheduled Jobs List */}
-                <div className="space-y-2.5">
+                {/* Proactive Inbox (2-Stage Safe Triage Queue) */}
+                <div className="bg-white/95 rounded-2xl p-4 border border-indigo-200/80 shadow-xs space-y-3" data-proactive-inbox>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#635BFF]" />
+                      <h2 className="text-xs font-bold text-slate-900">Proactive Inbox ({proactiveItems.length} pending)</h2>
+                      {proactiveCfg && (
+                        <span className="text-[10px] font-mono text-slate-400">
+                          Quiet {proactiveCfg.quiet_start_hour}:00–{proactiveCfg.quiet_end_hour}:00 · cap {proactiveCfg.max_proposals_per_day}/day
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {proactiveCfg && (
+                        <button
+                          onClick={async () => { const next = { ...proactiveCfg, enabled: !proactiveCfg.enabled }; await api.proactiveConfigSet(next).catch(() => {}); setProactiveCfg(next); }}
+                          className={`text-[11px] font-semibold px-2.5 py-1 rounded-xl border cursor-pointer transition ${proactiveCfg.enabled ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}
+                        >
+                          {proactiveCfg.enabled ? 'Watcher On' : 'Watcher Paused'}
+                        </button>
+                      )}
+                      <button
+                        disabled={proactiveScanning}
+                        onClick={async () => { setProactiveScanning(true); await api.proactiveScanNow().catch(() => {}); reloadProactive(); setProactiveScanning(false); }}
+                        className="text-[11px] font-semibold px-2.5 py-1 rounded-xl border border-indigo-100 hover:bg-indigo-50 text-[#635BFF] cursor-pointer transition disabled:opacity-50"
+                      >
+                        {proactiveScanning ? 'Scanning…' : 'Scan Now'}
+                      </button>
+                    </div>
+                  </div>
+                  {proactiveItems.length === 0 ? (
+                    <p className="text-[11px] text-slate-500">All clear — no overdue tasks or proactive suggestions waiting.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {proactiveItems.map((p) => (
+                        <div key={p.id} data-proactive-id={p.id} className="rounded-xl border border-indigo-100 bg-[#FAF9FE] p-3 flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${p.priority === 'high' ? 'bg-rose-100 text-rose-700' : 'bg-indigo-100 text-[#635BFF]'}`}>{p.priority}</span>
+                              <span className="text-[10px] font-mono text-slate-400">{p.pack}</span>
+                            </div>
+                            <p className="text-xs font-bold text-slate-900 mt-0.5">{p.title}</p>
+                            <p className="text-[11px] text-slate-600 mt-0.5">{p.summary}</p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button onClick={async () => { await api.proactiveApprove(p.id).catch((e) => alert(String(e))); reloadProactive(); }} className="px-2.5 py-1 rounded-lg bg-[#635BFF] text-white text-[11px] font-semibold cursor-pointer">Approve &amp; Run</button>
+                            <button onClick={async () => { await api.proactiveDismiss(p.id).catch(() => {}); reloadProactive(); }} className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer">Dismiss</button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Active Scheduled Jobs List (real, backed by the scheduler) */}
+                <div className="space-y-2.5" data-schedule-list>
+                  {scheduledJobs.length === 0 && (
+                    <p className="text-xs text-slate-500 bg-white/80 border border-indigo-100/80 rounded-2xl p-4">No schedules yet. Pick a template below or describe a recurring task.</p>
+                  )}
                   {scheduledJobs.map((job) => (
                     <div
                       key={job.id}
+                      data-schedule-id={job.id}
                       className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs flex flex-wrap items-center justify-between gap-3"
                     >
-                      <div className="flex items-start gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
                         <div className="w-9 h-9 rounded-xl bg-indigo-50 text-[#635BFF] border border-indigo-100 flex items-center justify-center shrink-0">
                           <Clock className="w-4 h-4" />
                         </div>
-                        <div>
-                          <h3 className="text-xs font-bold text-slate-900">{job.title}</h3>
+                        <div className="min-w-0">
+                          <h3 className="text-xs font-bold text-slate-900 truncate">{job.title}</h3>
                           <p className="text-[11px] text-slate-500 mt-0.5">
-                            {job.schedule} · {job.source} · Last run: {job.lastRun}
+                            {ruleLabel(job.rule)} · Next: {fmtWhen(job.next_run)} · Last: {job.last_run ? fmtWhen(job.last_run) : 'never'}{job.last_status ? ` (${job.last_status})` : ''} · {job.runs} run{job.runs === 1 ? '' : 's'}
                           </p>
                         </div>
                       </div>
-
                       <div className="flex items-center gap-2">
                         <span
                           className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
-                            job.status === 'Active'
+                            job.enabled
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
                               : 'bg-slate-100 text-slate-500'
                           }`}
                         >
-                          {job.status}
+                          {job.enabled ? 'Active' : 'Paused'}
                         </span>
+                        <button onClick={() => runScheduleNow(job)} data-schedule-run={job.id} className="text-[11px] font-semibold px-2.5 py-1 rounded-xl border border-indigo-100 hover:bg-indigo-50 text-slate-600 hover:text-[#635BFF] cursor-pointer transition" title="Run now">Run now</button>
                         <button
-                          onClick={() => toggleScheduleStatus(job.id)}
+                          onClick={() => toggleScheduleStatus(job)}
+                          data-schedule-toggle={job.id}
                           className="p-1.5 rounded-xl border border-indigo-100 hover:bg-indigo-50 text-slate-600 hover:text-[#635BFF] cursor-pointer transition"
-                          title={job.status === 'Active' ? 'Pause Schedule' : 'Resume Schedule'}
+                          title={job.enabled ? 'Pause Schedule' : 'Resume Schedule'}
                         >
-                          {job.status === 'Active' ? (
-                            <Pause className="w-3.5 h-3.5" />
-                          ) : (
-                            <Play className="w-3.5 h-3.5" />
-                          )}
+                          {job.enabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                         </button>
+                        <button onClick={() => deleteSchedule(job)} data-schedule-delete={job.id} className="p-1.5 rounded-xl border border-rose-100 hover:bg-rose-50 text-rose-500 cursor-pointer transition" title="Delete schedule"><X className="w-3.5 h-3.5" /></button>
                       </div>
                     </div>
                   ))}
                 </div>
 
-                {/* Sample Schedule Templates */}
+                {/* Schedule Templates (valid scheduler rules) */}
                 <div>
                   <p className="text-xs font-bold text-slate-700 mb-2.5">Quick Schedule Templates</p>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {[
-                      { title: 'Daily Dubai Job Alerts', cadence: 'Daily · 8:00 AM' },
-                      { title: 'Weekly KPI & Sheets Digest', cadence: 'Every Fri · 5:00 PM' },
-                      { title: 'Morning Inbox & Calendar Brief', cadence: 'Weekdays · 7:30 AM' },
+                      { title: 'Daily brief: summarize my open tasks and priorities', cadence: 'Daily · 8:00 AM', rule: 'daily 08:00' },
+                      { title: 'Hourly check: look for new items that need my attention', cadence: 'Every 60 min', rule: 'every 60' },
+                      { title: 'Evening wrap-up: what got done today and what is next', cadence: 'Daily · 6:00 PM', rule: 'daily 18:00' },
                     ].map((tpl) => (
                       <button
                         key={tpl.title}
-                        onClick={() => handleCreateSchedule(tpl.title, tpl.cadence)}
+                        onClick={() => handleCreateSchedule(tpl.title, tpl.rule)}
                         className="bg-white/90 hover:bg-white hover:border-indigo-300 border border-indigo-100/80 rounded-2xl p-3.5 text-left transition shadow-2xs cursor-pointer"
                       >
                         <p className="text-xs font-bold text-slate-800">{tpl.title}</p>
@@ -2607,7 +3275,6 @@ export default function App() {
                   </div>
                 </div>
               </div>
-
               {/* Bottom Schedule Prompt Composer */}
               <div className="max-w-3xl w-full mx-auto pt-6">
                 <form
@@ -2625,6 +3292,13 @@ export default function App() {
                     placeholder="Schedule a new recurring task (e.g., Check Careem careers every morning)..."
                     className="flex-1 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent"
                   />
+                  <select value={scheduleRule} onChange={(e) => setScheduleRule(e.target.value)} className="text-[11px] border border-indigo-100 rounded-lg px-1.5 py-1 bg-white text-slate-600">
+                    <option value="every 15">Every 15 min</option>
+                    <option value="every 60">Hourly</option>
+                    <option value="daily 07:30">Daily 7:30</option>
+                    <option value="daily 09:00">Daily 9:00</option>
+                    <option value="daily 18:00">Daily 18:00</option>
+                  </select>
                   <button
                     type="submit"
                     className="bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 text-white text-xs font-semibold px-4 py-1.5 rounded-xl shadow-xs transition cursor-pointer shrink-0"
@@ -2637,309 +3311,311 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW: PLUGIN MARKETPLACE */}
+          {/* VIEW: MCP 2.0 SERVERS, CONNECTORS & NEURAL TOOL DISCOVERY */}
           {activeView === 'plugins' && (() => {
-            const filteredPlugins = marketplaceItems
-              .filter((item) => marketplaceTab === 'All' || item.category === marketplaceTab)
-              .filter((item) => {
-                if (pluginStatusFilter === 'Installed') return item.installed;
-                if (pluginStatusFilter === 'Available') return !item.installed;
-                return true;
-              })
-              .filter((item) => {
-                const sq = pluginSearchQuery.trim().toLowerCase();
-                if (!sq) return true;
-                return (
-                  item.name.toLowerCase().includes(sq) ||
-                  item.desc.toLowerCase().includes(sq) ||
-                  item.author.toLowerCase().includes(sq) ||
-                  item.category.toLowerCase().includes(sq)
-                );
-              })
-              .sort((a, b) => {
-                if (pluginSortBy === 'az') return a.name.localeCompare(b.name);
-                if (pluginSortBy === 'za') return b.name.localeCompare(a.name);
-                return a.popularity - b.popularity;
-              });
-
-            const totalPluginPages = Math.max(1, Math.ceil(filteredPlugins.length / pluginsPerPage));
-            const safePluginPage = Math.min(pluginPage, totalPluginPages);
-            const paginatedPlugins = filteredPlugins.slice(
-              (safePluginPage - 1) * pluginsPerPage,
-              safePluginPage * pluginsPerPage
-            );
-
+            const doImport = async () => {
+              setMcpBusy(true);
+              try {
+                const res = await api.mcpImportExternal();
+                reloadMcp();
+                alert(res.imported?.length
+                  ? `Imported ${res.imported.length} MCP server(s) from ${(res.sources || []).join(', ')} (disabled by default — toggle on to connect): ${res.imported.join(', ')}`
+                  : 'No new MCP servers found in Claude Desktop, Claude Code, or Cursor configs.');
+              } catch (e) { alert('Import failed: ' + e); }
+              setMcpBusy(false);
+            };
+            const doSave = async (e) => {
+              e.preventDefault();
+              if (!mcpForm.name.trim()) return;
+              setMcpBusy(true);
+              try {
+                const cfg = mcpForm.transport === 'http'
+                  ? { type: 'http', url: mcpForm.url.trim(), enabled: true }
+                  : { type: 'stdio', command: mcpForm.command.trim(), args: mcpForm.args.trim() ? mcpForm.args.trim().split(/\s+/) : [], enabled: true };
+                await api.mcpSaveServer(mcpForm.name.trim(), cfg);
+                setMcpForm({ name: '', transport: 'http', url: '', command: '', args: '', clientId: '', scope: '' });
+                setIsAddPluginModalOpen(false);
+                reloadMcp();
+              } catch (err) { alert('Could not save MCP server: ' + err); }
+              setMcpBusy(false);
+            };
+            const doDiscover = async (e) => {
+              e.preventDefault();
+              if (!mcpDiscoverQ.trim()) { setMcpDiscoverRes(null); return; }
+              const res = await api.mcpDiscover(mcpDiscoverQ.trim(), 12).catch(() => null);
+              setMcpDiscoverRes(res);
+            };
             return (
               <div className="flex-1 p-5 sm:p-7 overflow-y-auto" style={UNIFIED_CANVAS_BG}>
-                <div className="max-w-5xl w-full mx-auto">
-                  {/* Top Title + Top Pagination Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                    <div className="flex items-center gap-2.5">
-                      <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-                        All plugins
-                      </h1>
+                <div className="max-w-5xl w-full mx-auto space-y-5">
+                  {/* Antigravity-style Plugins Manager Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h1 className="text-xl font-bold text-slate-900 tracking-tight">Plugins</h1>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Plugins combine connectors with preset skills and tools · {realTools.length} active tools in gateway
+                      </p>
                     </div>
-
-                    {/* Top Pagination Controls */}
-                    <div className="flex items-center gap-2 bg-white/90 backdrop-blur-md border border-indigo-100/90 rounded-xl px-2.5 py-1 shadow-2xs text-xs">
-                      <span className="text-[11px] font-medium text-slate-500">
-                        Page <strong className="text-slate-800">{safePluginPage}</strong> of{' '}
-                        <strong className="text-slate-800">{totalPluginPages}</strong>
-                      </span>
-                      <div className="h-3.5 w-px bg-indigo-100" />
-                      <button
-                        onClick={() => setPluginPage((p) => Math.max(1, p - 1))}
-                        disabled={safePluginPage <= 1}
-                        className="p-1 rounded-lg hover:bg-indigo-50 text-slate-600 disabled:opacity-35 cursor-pointer"
-                        title="Previous Page"
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                      {Array.from({ length: totalPluginPages }, (_, idx) => idx + 1).map((pg) => (
-                        <button
-                          key={pg}
-                          onClick={() => setPluginPage(pg)}
-                          className={`w-6 h-6 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                            safePluginPage === pg
-                              ? 'bg-gradient-to-r from-[#7C69EF] to-[#635BFF] text-white shadow-2xs'
-                              : 'text-slate-600 hover:bg-indigo-50'
-                          }`}
-                        >
-                          {pg}
-                        </button>
-                      ))}
-                      <button
-                        onClick={() => setPluginPage((p) => Math.min(totalPluginPages, p + 1))}
-                        disabled={safePluginPage >= totalPluginPages}
-                        className="p-1 rounded-lg hover:bg-indigo-50 text-slate-600 disabled:opacity-35 cursor-pointer"
-                        title="Next Page"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button onClick={() => setShowMcpDrawer(true)} className="px-3 py-1.5 rounded-xl bg-white/90 border border-[#e6e7f0] hover:border-[#6d57ff] text-xs font-medium text-slate-600 cursor-pointer transition">
+                        MCP Gateway ({mcpServers.length})
                       </button>
                     </div>
                   </div>
 
-                  {/* Search Bar + Segmented Tabs + Filter/Sort + Add Dropdown */}
-                  <div className="flex flex-wrap items-center gap-2.5 mb-5">
-                    <div className="relative flex-1 min-w-[200px]">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={pluginSearchQuery}
-                        onChange={(e) => {
-                          setPluginSearchQuery(e.target.value);
-                          setPluginPage(1);
-                        }}
-                        placeholder="Search connectors & skills..."
-                        className="w-full bg-white/90 focus:bg-white border border-indigo-100/90 focus:border-[#635BFF] rounded-xl pl-9 pr-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none transition shadow-2xs"
-                      />
-                    </div>
-
-                    <div className="inline-flex items-center bg-white/85 backdrop-blur-md p-1 rounded-2xl border border-white shadow-2xs">
-                      {['All', 'Connectors', 'Skills'].map((cat) => {
-                        const active = marketplaceTab === cat;
-                        return (
-                          <button
-                            key={cat}
-                            onClick={() => {
-                              setMarketplaceTab(cat);
-                              setPluginPage(1);
-                            }}
-                            className={`px-3 py-1 rounded-xl text-xs font-medium transition cursor-pointer ${
-                              active
-                                ? 'bg-indigo-50 text-[#635BFF] border border-indigo-200/80 font-semibold shadow-2xs'
-                                : 'text-slate-600 hover:text-[#635BFF]'
-                            }`}
-                          >
-                            {cat}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center gap-1 bg-white/90 border border-indigo-100/90 rounded-xl px-2.5 py-1.5 text-xs text-slate-700 shadow-2xs">
-                      <FilterIcon className="w-3 h-3 text-[#635BFF]" />
-                      <select
-                        value={pluginStatusFilter}
-                        onChange={(e) => {
-                          setPluginStatusFilter(e.target.value);
-                          setPluginPage(1);
-                        }}
-                        className="bg-transparent text-xs font-medium text-slate-700 focus:outline-none cursor-pointer"
-                      >
-                        <option value="All">All Status</option>
-                        <option value="Installed">Connected</option>
-                        <option value="Available">Not Connected</option>
-                      </select>
-                    </div>
-
-                    <div className="flex items-center gap-1 bg-white/90 border border-indigo-100/90 rounded-xl px-2.5 py-1.5 text-xs text-slate-700 shadow-2xs">
-                      <ArrowUpDown className="w-3 h-3 text-[#635BFF]" />
-                      <select
-                        value={pluginSortBy}
-                        onChange={(e) => setPluginSortBy(e.target.value)}
-                        className="bg-transparent text-xs font-medium text-slate-700 focus:outline-none cursor-pointer"
-                      >
-                        <option value="popular">Most used first</option>
-                        <option value="az">Name (A–Z)</option>
-                        <option value="za">Name (Z–A)</option>
-                      </select>
-                    </div>
-
-                    <div className="relative">
+                  {/* 3 Clean Tabs: Plugins | Connectors | Skills */}
+                  <div className="inline-flex items-center gap-0.5 bg-[#f6f6fb] border border-[#e6e7f0] p-0.5 rounded-xl">
+                    {[
+                      { id: 'plugins', label: 'Plugins' },
+                      { id: 'connectors', label: 'Connectors' },
+                      { id: 'skills', label: `Skills (${realTools.length})` },
+                    ].map((tab) => (
                       <button
+                        key={tab.id}
                         type="button"
-                        onClick={() => setIsAddPluginMenuOpen(!isAddPluginMenuOpen)}
-                        className="flex items-center gap-1.5 bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 text-white text-xs font-semibold px-3.5 py-1.5 rounded-xl shadow-xs shadow-indigo-500/20 transition cursor-pointer"
+                        onClick={() => setPluginsTab(tab.id)}
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          pluginsTab === tab.id
+                            ? 'bg-white text-[#6d57ff] shadow-2xs border border-[#e6e7f0]'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
                       >
-                        <span>Add</span>
-                        <ChevronDown className="w-3.5 h-3.5 text-white/80" />
+                        {tab.label}
                       </button>
+                    ))}
+                  </div>
 
-                      {isAddPluginMenuOpen && (
-                        <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-xl shadow-lg border border-indigo-100 py-1.5 z-30">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCustomPluginCategory('Connectors');
-                              setIsAddPluginModalOpen(true);
-                              setIsAddPluginMenuOpen(false);
-                            }}
-                            className="w-full px-3 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-indigo-50/70 hover:text-[#635BFF] flex items-center gap-2"
-                          >
-                            <Plug className="w-3.5 h-3.5 text-[#635BFF]" />
-                            <span>Add Custom Connector</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCustomPluginCategory('Skills');
-                              setIsAddPluginModalOpen(true);
-                              setIsAddPluginMenuOpen(false);
-                            }}
-                            className="w-full px-3 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-indigo-50/70 hover:text-[#635BFF] flex items-center gap-2"
-                          >
-                            <Cpu className="w-3.5 h-3.5 text-amber-500" />
-                            <span>Create New Skill</span>
-                          </button>
+                  {/* TAB 1: PLUGINS (Connectors + Preset Skills + Tools bundles) */}
+                  {pluginsTab === 'plugins' && (
+                    <PluginsBundlesView onMcpUpdated={reloadMcp} />
+                  )}
+
+                  {/* TAB 2: CONNECTORS (Individual app connectors via OAuth) */}
+                  {pluginsTab === 'connectors' && (
+                    <ConnectorsCatalogView onMcpUpdated={reloadMcp} />
+                  )}
+
+                  {/* TAB 3: SKILLS (Semantic Discovery + Active Tools in Gateway) */}
+                  {pluginsTab === 'skills' && (
+                    <div className="space-y-5">
+                      <form onSubmit={doDiscover} className="bg-white/95 rounded-2xl border border-[#e6e7f0] p-3 flex items-center gap-2 shadow-2xs">
+                        <Search className="w-4 h-4 text-[#6d57ff] shrink-0" />
+                        <input value={mcpDiscoverQ} onChange={(e) => setMcpDiscoverQ(e.target.value)} placeholder="Search skills & tools semantically (e.g., 'create task', 'send slack message', 'search memory')..." className="flex-1 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent" />
+                        <button type="submit" className="px-3 py-1.5 rounded-xl bg-indigo-50 text-[#6d57ff] text-xs font-semibold hover:bg-indigo-100 cursor-pointer">Discover</button>
+                      </form>
+
+                      {mcpDiscoverRes && (
+                        <div className="bg-white/95 rounded-2xl border border-indigo-200 p-4 space-y-2.5 shadow-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-[#6d57ff]">Discovery Results ({(mcpDiscoverRes.tools || []).length} tools · {(mcpDiscoverRes.skills || []).length} skills)</span>
+                            <button onClick={() => setMcpDiscoverRes(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="w-4 h-4" /></button>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {(mcpDiscoverRes.tools || []).map((t) => (
+                              <div key={t.name} className="rounded-xl border border-[#e6e7f0] bg-[#FAF9FE] p-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-xs font-bold text-slate-900">{t.name}</span>
+                                  <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-[#6d57ff]">{t.risk}</span>
+                                </div>
+                                <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">{t.description}</p>
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
-                    </div>
-                  </div>
 
-                  {/* Inline Add Custom Plugin / Connector Form */}
-                  {isAddPluginModalOpen && (
-                    <form
-                      onSubmit={handleCreateCustomPlugin}
-                      className="mb-5 bg-white/95 rounded-2xl p-4 border border-indigo-200 shadow-sm flex flex-wrap items-center gap-2.5"
-                    >
-                      <select
-                        value={customPluginCategory}
-                        onChange={(e) => setCustomPluginCategory(e.target.value)}
-                        className="bg-indigo-50 text-xs font-semibold text-[#635BFF] px-3 py-2 rounded-xl focus:outline-none"
-                      >
-                        <option value="Connectors">Connector</option>
-                        <option value="Skills">Skill</option>
-                      </select>
-                      <input
-                        type="text"
-                        required
-                        value={customPluginName}
-                        onChange={(e) => setCustomPluginName(e.target.value)}
-                        placeholder="Plugin or MCP server name (e.g., Zoho CRM, Slack)..."
-                        className="flex-1 min-w-[180px] text-xs border border-indigo-100 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#635BFF]"
-                        autoFocus
-                      />
-                      <input
-                        type="text"
-                        value={customPluginDesc}
-                        onChange={(e) => setCustomPluginDesc(e.target.value)}
-                        placeholder="Short description..."
-                        className="flex-1 min-w-[180px] text-xs border border-indigo-100 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#635BFF]"
-                      />
-                      <button
-                        type="submit"
-                        className="bg-gradient-to-r from-[#7C69EF] to-[#635BFF] text-white text-xs font-semibold px-4 py-2 rounded-xl transition cursor-pointer"
-                      >
-                        Add Plugin
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsAddPluginModalOpen(false)}
-                        className="text-xs text-slate-500 hover:text-slate-700 px-2 py-2"
-                      >
-                        Cancel
-                      </button>
-                    </form>
+                      {/* Active Tools in Gateway */}
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between px-0.5">
+                          <h2 className="text-sm font-semibold text-slate-900 tracking-tight">Active Tools in Gateway ({realTools.length})</h2>
+                        </div>
+                        {realTools.length === 0 ? (
+                          <div className="bg-white/90 rounded-2xl border border-dashed border-[#d7d9e6] py-10 text-center text-xs text-slate-500">
+                            No active tools registered in the gateway yet.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                            {realTools.map((t) => (
+                              <div key={t.name} className="bg-white/95 rounded-2xl border border-[#e6e7f0] p-3.5 shadow-2xs space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-xs font-semibold text-slate-900 truncate">{t.name}</span>
+                                  {t.risk && (
+                                    <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded-full bg-[#f6f6fb] border border-[#e6e7f0] text-slate-500 shrink-0">
+                                      {t.risk}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">{t.description || 'Gateway tool'}</p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   )}
 
-                  <p className="text-xs font-semibold text-slate-500 mb-3">
-                    {pluginSortBy === 'popular'
-                      ? 'Most used first'
-                      : pluginSortBy === 'az'
-                      ? 'Sorted A to Z'
-                      : 'Sorted Z to A'}
-                  </p>
-
-                  {paginatedPlugins.length === 0 ? (
-                    <div className="bg-white/90 rounded-2xl border border-dashed border-indigo-200 py-12 text-center text-xs text-slate-400">
-                      No plugins match your current search or filter.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {paginatedPlugins.map((item) => (
-                        <div
-                          key={item.id}
-                          className="group flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-white/90 hover:bg-white border border-indigo-100/80 hover:border-indigo-300 shadow-2xs hover:shadow-sm transition"
-                        >
-                          <div className="flex items-start gap-3.5 min-w-0">
-                            <div
-                              className={`w-9 h-9 rounded-xl ${item.iconBg} flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 shadow-2xs`}
-                            >
-                              {item.iconText}
-                            </div>
-
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <h3 className="text-[13px] font-semibold text-slate-900 truncate group-hover:text-[#635BFF] transition">
-                                  {item.name}
-                                </h3>
-                                <BadgeCheck className="w-3.5 h-3.5 text-[#635BFF]/70 shrink-0" />
-                              </div>
-                              <p className="text-xs text-slate-600 truncate mt-0.5">
-                                {item.desc}
-                              </p>
-                              <p className="text-[11px] text-slate-400 mt-1">
-                                {item.category === 'Connectors' ? 'Connector' : 'Skill'} · {item.author}
-                              </p>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => togglePluginInstall(item.id)}
-                            title={item.installed ? 'Connected (Click to remove)' : `Add ${item.name}`}
-                            className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 transition cursor-pointer ${
-                              item.installed
-                                ? 'bg-emerald-50 text-emerald-600 border border-emerald-200'
-                                : 'bg-indigo-50/70 group-hover:bg-[#635BFF] text-[#635BFF] group-hover:text-white border border-indigo-100 shadow-2xs'
-                            }`}
-                          >
-                            {item.installed ? (
-                              <Check className="w-3.5 h-3.5" />
-                            ) : (
-                              <Plus className="w-3.5 h-3.5" />
-                            )}
+                  {/* Slide-over Backend MCP Gateway Drawer */}
+                  {showMcpDrawer && (
+                  <div onClick={() => setShowMcpDrawer(false)} className="fixed inset-0 z-50 bg-slate-900/25 backdrop-blur-[1px] flex justify-end">
+                    <div onClick={(e) => e.stopPropagation()} className="w-full max-w-2xl h-full bg-[#f8f8fb] border-l border-[#e6e7f0] shadow-2xl flex flex-col">
+                      <div className="px-5 py-3.5 bg-white border-b border-[#e6e7f0] flex items-center justify-between">
+                        <div>
+                          <h2 className="text-sm font-semibold text-slate-900">MCP Gateway &amp; Backend Engine</h2>
+                          <p className="text-[11px] text-slate-500">Manage underlying MCP 2.0 servers powering Plugins, Connectors, and Skills.</p>
+                        </div>
+                        <button onClick={() => setShowMcpDrawer(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer"><X className="w-4 h-4" /></button>
+                      </div>
+                      <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button onClick={doImport} disabled={mcpBusy} className="px-3 py-1.5 rounded-xl bg-white border border-[#e6e7f0] hover:border-[#6d57ff] text-xs font-semibold text-slate-700 cursor-pointer transition">
+                            Import mcp.json
+                          </button>
+                          <button onClick={() => { setMcpBusy(true); api.mcpReconnect().finally(() => { reloadMcp(); setMcpBusy(false); }); }} disabled={mcpBusy} className="px-3 py-1.5 rounded-xl bg-white border border-[#e6e7f0] hover:border-[#6d57ff] text-xs font-semibold text-slate-700 cursor-pointer transition">
+                            Reconnect All
+                          </button>
+                          <button onClick={() => setIsAddPluginModalOpen(true)} className="flex items-center gap-1.5 m-brand-btn text-xs font-semibold px-3.5 py-1.5 rounded-xl shadow-xs cursor-pointer transition">
+                            <Plus className="w-3.5 h-3.5" /> Add MCP Server
                           </button>
                         </div>
-                      ))}
+                        <LocalEngineAdvancedCard onMcpUpdated={reloadMcp} />
+                  <div className="space-y-2.5" data-mcp-list>
+                    {mcpServers.length === 0 ? (
+                      <div className="bg-white/90 rounded-2xl border border-dashed border-indigo-200 py-10 text-center text-xs text-slate-500">
+                        No external MCP servers configured in <span className="font-mono">mcp.json</span> yet. Click <strong>Add MCP Server</strong> or <strong>Import Claude / Cursor mcp.json</strong>.
+                      </div>
+                    ) : (
+                      mcpServers.map(({ status: st, config: cfg }) => (
+                        <div key={st.name} data-mcp-server={st.name} className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-xs text-slate-900">{st.name}</span>
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-50 text-[#635BFF]">{st.transport}</span>
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${st.connected ? 'bg-emerald-50 text-emerald-700' : st.enabled ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-500'}`}>
+                                {st.connected ? `Connected (${st.tools.length} tools${st.skills.length ? `, ${st.skills.length} skills` : ''})` : st.auth_required ? 'OAuth Required' : st.enabled ? 'Disconnected' : 'Disabled'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] font-mono text-slate-500 mt-1 truncate max-w-xl">{st.url_or_cmd}</p>
+                            {st.error && <p className="text-[11px] text-rose-600 mt-0.5">{st.error}</p>}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {st.auth_required && cfg.url && (
+                              <button onClick={async () => {
+                                const cid = prompt('OAuth Client ID for ' + st.name, 'arh-desktop');
+                                if (!cid) return;
+                                try { await api.authOAuthStart(st.name, cfg.url, cid); await api.mcpReconnect(st.name); reloadMcp(); } catch (e) { alert(String(e)); }
+                              }} className="text-[11px] font-semibold px-2.5 py-1 rounded-xl bg-amber-500 text-white cursor-pointer">Sign in (OAuth 2.1)</button>
+                            )}
+                            <button onClick={async () => { await api.mcpSaveServer(st.name, { ...cfg, enabled: !st.enabled }); reloadMcp(); }} className="text-[11px] font-semibold px-2.5 py-1 rounded-xl border border-indigo-100 hover:bg-indigo-50 text-slate-600 cursor-pointer">
+                              {st.enabled ? 'Disable' : 'Enable'}
+                            </button>
+                            <button onClick={async () => { await api.mcpReconnect(st.name); reloadMcp(); }} className="text-[11px] font-semibold px-2.5 py-1 rounded-xl border border-indigo-100 hover:bg-indigo-50 text-slate-600 cursor-pointer">
+                              Reconnect
+                            </button>
+                            <button onClick={async () => { if (!confirm(`Remove MCP server "${st.name}"?`)) return; await api.mcpRemoveServer(st.name); reloadMcp(); }} className="p-1.5 rounded-xl border border-rose-100 hover:bg-rose-50 text-rose-500 cursor-pointer" title="Remove">
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* ARH as Scoped Local MCP 2.0 Server (Step 5) */}
+                  {arhMcpInfo && (
+                    <div className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-xs font-bold text-slate-900">ARH Local MCP 2.0 Server</h3>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Listening</span>
+                          </div>
+                          <p className="text-[11px] font-mono text-slate-500 mt-0.5">{arhMcpInfo.url}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(arhMcpInfo.claude_config_snippet || '');
+                            setMcpCopied(true);
+                            setTimeout(() => setMcpCopied(false), 1800);
+                          }}
+                          className="text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-[#635BFF] cursor-pointer"
+                        >
+                          {mcpCopied ? 'Copied mcp.json!' : 'Copy mcp.json Snippet'}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(arhMcpInfo.exposed_scopes || []).map((sc) => (
+                          <span key={sc} className="text-[10px] font-mono px-2 py-0.5 rounded-lg bg-[#FAF9FE] text-slate-700 border border-indigo-100">
+                            {sc}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   )}
+                      </div>
+                    </div>
+                  </div>
+                  )}
+
+                  {/* Built-in & Host Gateway Tools Summary */}
+                  <div className="bg-white/95 rounded-2xl p-4 border border-indigo-100/80 shadow-xs">
+                    <h3 className="text-xs font-bold text-slate-900 mb-2">Active Tools in Gateway ({realTools.length})</h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      {realTools.map((t) => (
+                        <span key={t.name} title={t.description} className="text-[11px] font-mono px-2 py-0.5 rounded-lg bg-indigo-50/70 text-slate-700 border border-indigo-100">
+                          {t.name} <span className="text-[9px] text-[#635BFF] uppercase">{t.risk}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
                 </div>
+
+                {/* Add MCP Server Modal */}
+                {isAddPluginModalOpen && (
+                  <div className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-xs flex items-center justify-center p-4">
+                    <form onSubmit={doSave} className="bg-white rounded-2xl border border-indigo-100 shadow-2xl max-w-md w-full p-5 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-sm font-bold text-slate-900">Add MCP 2.0 / Stdio Server</h3>
+                        <button type="button" onClick={() => setIsAddPluginModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="w-4 h-4" /></button>
+                      </div>
+                      <label className="block text-xs">
+                        <span className="text-slate-500 font-semibold">Server Name</span>
+                        <input required value={mcpForm.name} onChange={(e) => setMcpForm({ ...mcpForm, name: e.target.value })} placeholder="e.g. github, notion, linear" className="mt-1 w-full border border-indigo-100 rounded-xl px-3 py-1.5 text-xs outline-none focus:border-[#635BFF]" />
+                      </label>
+                      <label className="block text-xs">
+                        <span className="text-slate-500 font-semibold">Transport</span>
+                        <select value={mcpForm.transport} onChange={(e) => setMcpForm({ ...mcpForm, transport: e.target.value })} className="mt-1 w-full border border-indigo-100 rounded-xl px-3 py-1.5 text-xs bg-white">
+                          <option value="http">MCP 2.0 Streamable HTTP (Remote / Stateless)</option>
+                          <option value="stdio">Local Stdio Subprocess (npx / python / uvx)</option>
+                        </select>
+                      </label>
+                      {mcpForm.transport === 'http' ? (
+                        <label className="block text-xs">
+                          <span className="text-slate-500 font-semibold">Endpoint URL</span>
+                          <input required value={mcpForm.url} onChange={(e) => setMcpForm({ ...mcpForm, url: e.target.value })} placeholder="https://api.example.com/mcp" className="mt-1 w-full border border-indigo-100 rounded-xl px-3 py-1.5 text-xs outline-none focus:border-[#635BFF]" />
+                        </label>
+                      ) : (
+                        <>
+                          <label className="block text-xs">
+                            <span className="text-slate-500 font-semibold">Command</span>
+                            <input required value={mcpForm.command} onChange={(e) => setMcpForm({ ...mcpForm, command: e.target.value })} placeholder="npx or python" className="mt-1 w-full border border-indigo-100 rounded-xl px-3 py-1.5 text-xs outline-none focus:border-[#635BFF]" />
+                          </label>
+                          <label className="block text-xs">
+                            <span className="text-slate-500 font-semibold">Arguments (space-separated)</span>
+                            <input value={mcpForm.args} onChange={(e) => setMcpForm({ ...mcpForm, args: e.target.value })} placeholder="-y @modelcontextprotocol/server-filesystem C:\path" className="mt-1 w-full border border-indigo-100 rounded-xl px-3 py-1.5 text-xs outline-none focus:border-[#635BFF]" />
+                          </label>
+                        </>
+                      )}
+                      <div className="flex justify-end gap-2 pt-2">
+                        <button type="button" onClick={() => setIsAddPluginModalOpen(false)} className="px-3.5 py-1.5 rounded-xl border border-indigo-100 text-xs font-semibold text-slate-600 cursor-pointer">Cancel</button>
+                        <button type="submit" disabled={mcpBusy} className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#7C69EF] to-[#635BFF] text-white text-xs font-semibold cursor-pointer">Save &amp; Connect</button>
+                      </div>
+                    </form>
+                  </div>
+                )}
               </div>
             );
           })()}
-
           {/* VIEW: CLICKUP-STYLE PERSONAL SPACE & FOLDER WORKSPACE */}
           {activeView === 'space-detail' && currentSpace && (
             <div className="flex-1 p-5 sm:p-6 flex flex-col" style={UNIFIED_CANVAS_BG}>
@@ -3278,25 +3954,53 @@ export default function App() {
                   <p className="text-center text-xs text-slate-400 pt-10">Start the conversation below.</p>
                 )}
                 {chatMessages.map((msg) =>
-                  msg.sender === 'user' ? (
+                  msg.sender === 'user' ? (() => {
+                    const txt = String(msg.text || '');
+                    const isLong = txt.split('\n').length > 6 || txt.length > 480;
+                    const isExpanded = !!expandedUserMsgIds[msg.id];
+                    return (
                     <div key={msg.id} className="flex flex-col items-end">
-                      <div className="bg-gradient-to-r from-[#EEF0FF] to-indigo-50 border border-indigo-100 text-slate-800 text-xs sm:text-[13px] font-medium px-4 py-3 rounded-2xl rounded-tr-sm max-w-md shadow-2xs">
-                        {msg.text}
+                      <div className="relative m-active-tint border border-[#e6e7f0] text-slate-800 text-xs sm:text-[13px] font-medium px-4 py-2.5 rounded-2xl rounded-tr-sm max-w-[85%] shadow-2xs leading-relaxed">
+                        <div className={`whitespace-pre-wrap break-words ${isLong && !isExpanded ? 'max-h-40 overflow-hidden' : ''}`}>
+                          {txt}
+                        </div>
+                        {isLong && !isExpanded && (
+                          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-2xl bg-gradient-to-t from-[#f6f6fb] via-[#f6f6fb]/80 to-transparent" />
+                        )}
+                        {isLong && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedUserMsgIds((prev) => ({ ...prev, [msg.id]: !isExpanded }))}
+                            className="relative z-10 mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#635BFF] hover:underline cursor-pointer"
+                          >
+                            {isExpanded ? <><ChevronUp className="w-3 h-3" />Show less</> : <><ChevronDown className="w-3 h-3" />Show full message</>}
+                          </button>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 mt-1 px-1 text-[10px] font-medium text-slate-400">
                         <span>{msg.sentAt}</span>
+                        <button
+                          type="button"
+                          onClick={() => copyMessage(msg.id, msg.text)}
+                          title="Copy message"
+                          aria-label="Copy message"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-indigo-50 hover:text-[#635BFF] transition cursor-pointer"
+                        >
+                          {copiedMsgId === msg.id ? <><Check className="w-3 h-3 text-[#635BFF]" /><span className="text-[#635BFF]">Copied</span></> : <><CopyIcon className="w-3 h-3" /><span>Copy</span></>}
+                        </button>
                       </div>
                     </div>
-                  ) : (
+                    );
+                  })() : (
                     <div key={msg.id} className="flex items-start gap-3">
-                      <div className="w-7 h-7 rounded-xl bg-white border border-indigo-100 flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
-                        <WokSpaceLogo className="w-5 h-4" />
+                      <div className="w-7 h-7 rounded-full bg-white border border-[#e6e7f0] flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
+                        <WokSpaceLogo className="w-5 h-5" />
                       </div>
-                      <div className="flex-1 space-y-3 text-xs sm:text-[13px] text-slate-700 leading-relaxed bg-white/90 backdrop-blur-xs p-4 rounded-2xl border border-indigo-100/80 shadow-2xs">
+                      <div className="flex-1 min-w-0 space-y-3 text-xs sm:text-[13px] text-slate-800 leading-relaxed py-0.5">
                         {msg.thinking && (() => {
                           const isThinkingOpen = expandedThinkingIds[msg.id] !== false;
                           return (
-                            <div className="bg-[#FAF9FE] border border-indigo-100/90 rounded-xl overflow-hidden text-slate-600 select-text">
+                            <div className="bg-white border border-[#e6e7f0] rounded-xl overflow-hidden text-slate-600 select-text shadow-2xs">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -3305,32 +4009,29 @@ export default function App() {
                                     [msg.id]: !isThinkingOpen
                                   }))
                                 }
-                                className="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-indigo-50/50 transition cursor-pointer"
+                                className="w-full px-3.5 py-2 flex items-center justify-between text-left hover:bg-[#f6f6fb] transition cursor-pointer"
                               >
-                                <div>
-                                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#635BFF]">
-                                    <Clock className="w-3 h-3 text-[#635BFF]" />
-                                    <span>{msg.thinking.durationLabel || (msg.thinking.ms ? `Thought for ${Math.max(1, Math.round(msg.thinking.ms / 1000))}s` : 'Thinking…')}</span>
-                                    <span className="text-[9px] uppercase tracking-wider bg-indigo-100/70 text-[#635BFF] px-1.5 py-0.2 rounded-full">
-                                      Read-only
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mt-0.5">
-                                    <Terminal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                    <span>{msg.thinking.summaryLabel || (msg.thinking.steps?.length ? msg.thinking.steps[msg.thinking.steps.length - 1].text : 'Working through the question')}</span>
-                                    {isThinkingOpen ? (
-                                      <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
-                                    ) : (
-                                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-                                    )}
-                                  </div>
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--m-brand-grad)' }} />
+                                  <span className="text-xs font-medium text-slate-800 truncate">
+                                    {msg.thinking.durationLabel || (msg.thinking.ms ? `Thought for ${Math.max(1, Math.round(msg.thinking.ms / 1000))}s` : 'Thinking…')}
+                                  </span>
+                                  {(msg.thinking.steps?.length || 0) > 0 && (
+                                    <span className="text-[11px] text-slate-400 shrink-0">· {msg.thinking.steps.length} step{msg.thinking.steps.length === 1 ? '' : 's'}</span>
+                                  )}
+                                  <span className="text-[10px] font-medium bg-[#f6f6fb] border border-[#e6e7f0] text-slate-500 px-1.5 py-0.2 rounded-full shrink-0">
+                                    Read-only
+                                  </span>
                                 </div>
+                                <span className="text-[11px] text-slate-400 shrink-0 ml-2">
+                                  {isThinkingOpen ? 'Hide' : 'Show'}
+                                </span>
                               </button>
 
                               {isThinkingOpen && (
-                                <div className="px-3.5 pb-3 pt-1.5 border-t border-indigo-100/70 space-y-2 max-h-60 overflow-y-auto font-mono text-[11px] text-slate-600">
+                                <div className="px-3.5 pb-3 pt-2 border-t border-[#e6e7f0] space-y-1.5 max-h-60 overflow-y-auto text-[11.5px] text-slate-600">
                                   {msg.thinking.raw && (
-                                    <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-slate-500 border-l-2 border-indigo-100 pl-2">{msg.thinking.raw.trim()}</pre>
+                                    <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-slate-500 border-l-2 border-[#e6e7f0] pl-2.5">{msg.thinking.raw.trim()}</pre>
                                   )}
                                   {(msg.thinking.steps || []).map((step, sIdx) => {
                                     const StepIcon =
@@ -3342,8 +4043,8 @@ export default function App() {
                                         ? Check
                                         : Puzzle;
                                     return (
-                                      <div key={sIdx} className="flex items-start gap-2 leading-snug">
-                                        <StepIcon className="w-3.5 h-3.5 text-[#635BFF]/70 shrink-0 mt-0.5" />
+                                      <div key={sIdx} className="flex items-center gap-2 px-2.5 py-1 rounded-lg border border-[#e6e7f0] bg-[#f6f6fb] font-mono text-[11px]">
+                                        <StepIcon className={`w-3.5 h-3.5 shrink-0 ${step.kind === 'progress' ? 'text-emerald-600' : 'text-[#6d57ff]'}`} />
                                         <span className="break-words">{step.text}</span>
                                       </div>
                                     );
@@ -3355,7 +4056,34 @@ export default function App() {
                         })()}
 
                         {msg.realText != null ? (
+                          <>
                           <div className="md text-slate-700" dangerouslySetInnerHTML={{ __html: md(msg.realText || '') + (msg.streaming ? '<span class="cursor"></span>' : '') }} />
+                          {msg.action?.kind === 'needs_space' && activeChatThread && (
+                            msg.action.done ? (
+                              <div className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-2.5 py-1.5 inline-flex items-center gap-1.5">
+                                <Check className="w-3 h-3" />Moved to {msg.action.spaceName}
+                              </div>
+                            ) : (
+                              <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-2.5 space-y-2">
+                                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Move this chat to a Space</p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {spacesList.map((sp) => (
+                                    <button key={sp.id} type="button" data-move-space={sp.id} onClick={() => moveChatToSpace(activeChatThread.id, msg.id, sp.id)}
+                                      className="px-2.5 py-1 rounded-lg bg-white border border-indigo-100 hover:border-[#635BFF] hover:text-[#635BFF] text-xs font-semibold text-slate-700 transition cursor-pointer">
+                                      {sp.name}
+                                    </button>
+                                  ))}
+                                  <button type="button" onClick={() => { setPendingMove({ threadId: activeChatThread.id, msgId: msg.id }); setIsNewSpaceOpen(true); }}
+                                    className="px-2.5 py-1 rounded-lg bg-[#635BFF] hover:bg-[#5249e6] text-white text-xs font-semibold transition cursor-pointer">
+                                    + New space
+                                  </button>
+                                </div>
+                                {spacesList.length === 0 && <p className="text-[11px] text-slate-500">No Spaces yet. Create one and this request runs there.</p>}
+                              </div>
+                            )
+                          )}
+                          {msg.agentJob && renderAgentJob(msg)}
+                          </>
                         ) : (
                           <>
                             <p className="font-medium text-slate-900">{msg.intro}</p>
@@ -3386,6 +4114,31 @@ export default function App() {
                             <span className="font-mono text-slate-500">{msg.outputTokens}</span>
                           </>)}
                           {msg.streaming && <span className="text-[#635BFF]">writing…</span>}
+                          <span className="inline-flex items-center gap-1.5 ml-auto">
+                            {!msg.streaming && (
+                              <button
+                                type="button"
+                                onClick={() => copyMessage(msg.id, msg.realText ?? [msg.intro, ...(msg.sections || []).map((s) => `${s.title}\n${(s.bullets || []).join('\n')}`)].filter(Boolean).join('\n\n'))}
+                                title="Copy message"
+                                aria-label="Copy message"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-indigo-50 hover:text-[#635BFF] transition cursor-pointer"
+                              >
+                                {copiedMsgId === msg.id ? <><Check className="w-3 h-3 text-[#635BFF]" /><span className="text-[#635BFF]">Copied</span></> : <><CopyIcon className="w-3 h-3" /><span>Copy</span></>}
+                              </button>
+                            )}
+                            {!msg.streaming && msg.isError && activeChatThread && (<>
+                              <button type="button" onClick={() => retryThreadError(activeChatThread.id, msg.id)}
+                                className="px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-[#635BFF] font-semibold transition cursor-pointer">
+                                Retry
+                              </button>
+                              {llmProviders.some((p) => p.id === 'ollama') && modelChoice?.provider !== 'ollama' && (
+                                <button type="button" onClick={() => retryThreadError(activeChatThread.id, msg.id, { provider: 'ollama', model: '' })}
+                                  className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition cursor-pointer">
+                                  Retry with Ollama
+                                </button>
+                              )}
+                            </>)}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -3394,26 +4147,80 @@ export default function App() {
               </div>
 
               {/* Bottom Chat Composer */}
-              <div className="max-w-3xl w-full mx-auto pt-2">
+              <div className="max-w-3xl w-full mx-auto pt-2 relative">
+                <ComposerPalette
+                  trigger={chatAssist.trigger}
+                  placement="top"
+                  threads={chatThreads}
+                  activeThreadId={activeChatThreadId}
+                  spaces={spacesList}
+                  tools={realTools}
+                  onPickSlash={chatAssist.onPickSlash}
+                  onPickMention={chatAssist.onPickMention}
+                  onClose={() => chatAssist.setTrigger(null)}
+                  selectedIndex={chatAssist.selectedIndex}
+                  onCountChange={(c) => { chatAssist.countRef.current = c; }}
+                  onSelectByIndexRef={chatAssist.selectByIndexRef}
+                />
                 <form
                   onSubmit={handleSendChat}
-                  className="bg-white rounded-full border border-indigo-100/90 shadow-md shadow-indigo-500/5 px-4 py-2 flex items-center gap-2"
+                  className="m-composer-ring"
                 >
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="Ask me anything..."
-                    className="flex-1 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent"
-                  />
-                  <button
-                    type="submit"
-                    aria-label="Send"
-                    disabled={!chatInput.trim()}
-                    className="w-8 h-8 rounded-full bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 text-white flex items-center justify-center transition cursor-pointer shrink-0 shadow-xs"
-                  >
-                    <ArrowUp className="w-4 h-4" />
-                  </button>
+                  <div className="m-composer-inner px-3 py-2 flex flex-col gap-1">
+                    <ComposerActiveChips
+                      activeSlash={chatAssist.activeSlash}
+                      onClearSlash={() => chatAssist.setActiveSlash(null)}
+                      mentions={chatAssist.mentions}
+                      onRemoveMention={(mid) => chatAssist.setMentions((prev) => prev.filter((m) => m.id !== mid))}
+                      attachedFiles={attachedFiles}
+                      onRemoveFile={(idx) => setAttachedFiles((prev) => prev.filter((_, i) => i !== idx))}
+                      designSystem={designSystem}
+                      onClearDesignSystem={() => setDesignSystem(null)}
+                      researchEnabled={researchEnabled}
+                      onClearResearch={() => setResearchEnabled(false)}
+                    />
+                    <div className="flex items-end gap-2">
+                      {renderPlusMenu('top')}
+                      <textarea
+                        ref={chatInputRef}
+                        rows={1}
+                        value={chatInput}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setChatInput(v);
+                          autoResizeTextarea(e.target, 220);
+                          chatAssist.syncTrigger(v, e.target.selectionStart);
+                        }}
+                        onClick={(e) => chatAssist.syncTrigger(e.currentTarget.value, e.currentTarget.selectionStart)}
+                        onKeyUp={(e) => {
+                          if (!['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+                            chatAssist.syncTrigger(e.currentTarget.value, e.currentTarget.selectionStart);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (chatAssist.handleKeyDown(e)) return;
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            handleSendChat(e);
+                          }
+                        }}
+                        placeholder={
+                          chatAssist.activeSlash
+                            ? `${chatAssist.activeSlash.cmd}: ${chatAssist.activeSlash.desc}`
+                            : 'Ask me anything... (/ for commands, @ to mention)'
+                        }
+                        className="flex-1 resize-none text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent py-1 max-h-56 overflow-y-auto leading-relaxed"
+                      />
+                      <button
+                        type="submit"
+                        aria-label="Send"
+                        disabled={!chatInput.trim() && !chatAssist.activeSlash && !chatAssist.mentions.length}
+                        className="w-8 h-8 rounded-full m-brand-btn hover:opacity-95 disabled:opacity-40 flex items-center justify-center transition cursor-pointer shrink-0 shadow-xs"
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
                 </form>
 
                 {renderModelEffortApprovalBar('chat')}
@@ -3421,136 +4228,22 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 4: TASKS KANBAN BOARD */}
+          {/* VIEW 4: DEDICATED TASKS PAGE (ClickUp-style multi-view) */}
           {activeView === 'tasks' && (
-            <div className="flex-1 p-5 sm:p-6 flex flex-col" style={UNIFIED_CANVAS_BG}>
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <div className="flex items-center gap-2.5">
-                  <h1 className="text-lg font-bold text-slate-900">Tasks</h1>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setIsAddingTask(true)}
-                    className="flex items-center gap-1 bg-white/90 border border-indigo-100 hover:bg-white text-slate-700 text-xs font-medium px-3 py-1.5 rounded-xl shadow-2xs"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-[#635BFF]" />
-                    <span>Board</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 bg-white/90 border border-indigo-100 px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 shadow-2xs">
-                    <SlidersHorizontal className="w-3 h-3 text-[#635BFF]" />
-                    <span>All</span>
-                    <ChevronDown className="w-3 h-3 text-slate-400" />
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 bg-white/90 border border-indigo-100 px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 shadow-2xs">
-                    <LayoutGrid className="w-3 h-3 text-[#635BFF]" />
-                    <span>Board</span>
-                    <ChevronDown className="w-3 h-3 text-slate-400" />
-                  </span>
-                </div>
-
-                <button
-                  onClick={() => setIsAddingTask(!isAddingTask)}
-                  className="flex items-center gap-1.5 bg-gradient-to-r from-[#7C69EF] to-[#635BFF] hover:opacity-95 text-white text-xs font-semibold px-3.5 py-1.5 rounded-xl shadow-xs shadow-indigo-500/20 transition cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>New Task</span>
-                </button>
-              </div>
-
-              {isAddingTask && (
-                <form onSubmit={handleAddTask} className="mb-4 flex gap-2">
-                  <input
-                    type="text"
-                    value={newTaskInput}
-                    onChange={(e) => setNewTaskInput(e.target.value)}
-                    placeholder="Enter new task title..."
-                    className="flex-1 bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#635BFF]"
-                    autoFocus
-                  />
-                  <button
-                    type="submit"
-                    className="bg-gradient-to-r from-[#7C69EF] to-[#635BFF] text-white text-xs font-semibold px-4 py-2 rounded-xl"
-                  >
-                    Add
-                  </button>
-                </form>
-              )}
-
-              {/* 3-Column Kanban Board */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 flex-1">
-                {[
-                  { key: 'todo', label: 'To Do', count: tasks.filter((t) => t.status === 'todo').length },
-                  { key: 'inprogress', label: 'In Progress', count: tasks.filter((t) => t.status === 'inprogress').length },
-                  { key: 'done', label: 'Done', count: tasks.filter((t) => t.status === 'done').length },
-                ].map((col) => (
-                  <div key={col.key} className="bg-white/60 backdrop-blur-xs border border-white rounded-2xl p-3 flex flex-col gap-2.5 shadow-2xs">
-                    <div className="flex items-center justify-between px-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-slate-800">{col.label}</span>
-                        <span className="text-[11px] font-bold text-[#635BFF] bg-indigo-50 px-2 py-0.2 rounded-full">
-                          {col.count}
-                        </span>
-                      </div>
-                      <button
-                        onClick={() => setIsAddingTask(true)}
-                        className="text-slate-400 hover:text-[#635BFF]"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      {tasks
-                        .filter((t) => t.status === col.key)
-                        .map((task) => {
-                          const badgeStyle =
-                            task.priority === 'High'
-                              ? 'bg-rose-50 text-rose-600 border border-rose-200/70'
-                              : task.priority === 'Medium'
-                              ? 'bg-amber-50 text-amber-700 border border-amber-200/70'
-                              : task.priority === 'Low'
-                              ? 'bg-indigo-50 text-[#635BFF] border border-indigo-200/70'
-                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70';
-
-                          return (
-                            <div
-                              key={task.id}
-                              onClick={() => cycleTaskStatus(task.id)}
-                              title="Click to move task to next stage"
-                              className="bg-white rounded-xl p-3 border border-indigo-100/80 hover:border-indigo-300 shadow-2xs hover:shadow-sm transition cursor-pointer group"
-                            >
-                              <div className="flex items-start justify-between gap-2 mb-2.5">
-                                <p className="text-xs font-semibold text-slate-800 leading-snug group-hover:text-[#635BFF] transition">
-                                  {task.title}
-                                </p>
-                                <ArrowRight className="w-3 h-3 text-slate-300 group-hover:text-[#635BFF] shrink-0 mt-0.5 transition" />
-                              </div>
-
-                              <div className="flex items-center justify-between">
-                                <span className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${badgeStyle}`}>
-                                  {task.priority === 'Done' && <CheckCircle2 className="w-2.5 h-2.5" />}
-                                  <span>{task.priority}</span>
-                                </span>
-                                {task.status !== 'done' && (
-                                  <span className="text-[10px] text-slate-400 font-medium">
-                                    {task.date}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <TasksPage
+              spaces={spacesList}
+              onReloadSpaces={reloadSpaces}
+              onOpenSpace={openSpace}
+              onAskTask={(task) => {
+                const tid = sendToChat(
+                  `Help me with task "${task.title}" (status: ${task.status || 'todo'}, priority: ${task.priority || 'none'}, due: ${task.due_on || 'unset'}).${task.body ? `\n\nNotes:\n${task.body}` : ''}`,
+                  null,
+                  true,
+                  task.space_id,
+                );
+                if (tid) navigateTo('ai-chat', { threadId: tid });
+              }}
+            />
           )}
 
           {/* VIEW 5: SHEETS SPREADSHEET */}
@@ -3809,7 +4502,7 @@ export default function App() {
           )}
         </main>
 
-        {/* ==================== RIGHT SIDE PANEL: browser / viewer + session ==================== */}
+        {/* ==================== RIGHT SIDE PANEL (Antigravity 2.0 UX) ==================== */}
         {isRightSidebarOpen && (
           <>
           <div
@@ -3818,27 +4511,57 @@ export default function App() {
             aria-label="Drag to resize side panel"
             onMouseDown={(e) => { setRightPanelWidth(panelW); resizingRef.current = true; document.body.style.cursor = 'col-resize'; document.body.style.userSelect = 'none'; e.preventDefault(); }}
             onDoubleClick={() => setRightPanelWidth(380)}
-            className="hidden md:flex w-2 cursor-col-resize items-center justify-center group bg-white/60 hover:bg-indigo-100/70 active:bg-indigo-200/80 transition-colors shrink-0 border-l border-indigo-100/80"
+            className="hidden md:flex w-1.5 cursor-col-resize items-center justify-center group bg-white hover:bg-slate-100 active:bg-slate-200 transition-colors shrink-0"
             title="Drag to resize panel · double-click to reset"
           >
-            <span className="h-8 w-0.5 rounded-full bg-indigo-200 group-hover:bg-[#635BFF]" />
+            <span className="h-8 w-0.5 rounded-full bg-slate-200 group-hover:bg-slate-400" />
           </div>
           <RightPanel
             width={panelW}
-            mode={panelMode}
-            setMode={setPanelMode}
-            viewing={panelViewing}
-            setViewing={setPanelViewing}
+            panelState={activePanelState}
+            onPatchPanelState={patchPanelState}
             onClose={() => setIsRightSidebarOpen(false)}
-            thread={activeChatThread}
+            thread={effectiveThread}
+            sessionKey={activeSessionKey}
+            draftSessionKey={draftSessionKey}
             jobs={realJobs}
             artifacts={realArtifacts}
             tools={realTools}
-            memStats={realMemStats}
-            overlayOpen={isSearchOpen || isProfileModalOpen || isNotificationsOpen || isAddPluginModalOpen || isNewProjectModalOpen}
+            modifiedFiles={activeModifiedFiles}
+            onClearModifiedFiles={clearModifiedFiles}
+            sideQuestions={activeSideQuestions}
+            onAddSideQuestion={addSideQuestion}
+            onClearSideQuestions={clearSideQuestions}
+            plugins={marketplaceItems}
+            mcpServers={mcpServers}
+            onTogglePlugin={togglePluginInstall}
+            onRefreshMcp={reloadMcp}
+            modelChoice={modelChoice}
+            effort={selectedEffort}
+            onOpenFullPlugins={() => navigateTo('plugins')}
+            pendingBrowserUrl={pendingBrowserNav.sessionKey === activeSessionKey ? pendingBrowserNav.url : ''}
+            onConsumedBrowserUrl={() => setPendingBrowserNav({ sessionKey: '', url: '' })}
+            onOverlayChange={setRightOverlayOpen}
+            overlayOpen={
+              isSearchOpen ||
+              isProfileModalOpen ||
+              isNotificationsOpen ||
+              isAddPluginModalOpen ||
+              isNewProjectModalOpen ||
+              isNewSpaceOpen ||
+              topOverlayOpen ||
+              rightOverlayOpen ||
+              composerOverlayOpen ||
+              spaceOverlayOpen ||
+              openControlMenu !== null ||
+              chatMenu !== null ||
+              Boolean(homeAssist.trigger || chatAssist.trigger)
+            }
           />
           </>
         )}
+          </div>
+        </div>
         {/* Alerts tray (opened from the bell in the right rail) */}
               {/* Agent Notifications Slide-Over Tray */}
         {isNotificationsOpen && (
@@ -4016,32 +4739,6 @@ export default function App() {
 
 
         {/* Right rail: separate icons for the browser and for task progress / outputs / context */}
-        <nav aria-label="Side panel" className="hidden md:flex flex-col items-center gap-1 w-11 py-2.5 bg-[#F8F9FC] border-l border-indigo-100/80 shrink-0">
-          <button onClick={() => setIsNotificationsOpen((v) => !v)} aria-pressed={isNotificationsOpen} aria-label={`Alerts${unreadNotificationsCount ? `, ${unreadNotificationsCount} new` : ''}`} title="Alerts"
-            className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition ${isNotificationsOpen ? 'bg-white text-[#635BFF] shadow-2xs border border-indigo-100' : 'text-slate-500 hover:text-[#635BFF] hover:bg-indigo-50/70'}`}>
-            <Bell className="w-4 h-4" />
-            {unreadNotificationsCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
-                {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
-              </span>
-            )}
-          </button>
-          <div className="w-6 my-1 border-t border-indigo-100" />
-          {[
-            { mode: 'overview', label: 'Tasks, outputs & context', icon: ListChecks },
-            { mode: 'browser', label: 'Browser', icon: Globe },
-          ].map((b) => {
-            const active = isRightSidebarOpen && (panelMode === b.mode || (b.mode === 'overview' && panelMode === 'viewer'));
-            const BIcon = b.icon;
-            return (
-              <button key={b.mode} onClick={() => togglePanel(b.mode)} aria-pressed={active} aria-label={b.label} title={b.label}
-                className={`w-8 h-8 rounded-lg flex items-center justify-center transition ${active ? 'bg-white text-[#635BFF] shadow-2xs border border-indigo-100' : 'text-slate-500 hover:text-[#635BFF] hover:bg-indigo-50/70'}`}>
-                <BIcon className="w-4 h-4" />
-              </button>
-            );
-          })}
-
-        </nav>
       </div>
     </div>
   );

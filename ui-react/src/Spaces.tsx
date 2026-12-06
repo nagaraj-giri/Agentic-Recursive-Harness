@@ -2,8 +2,9 @@
 // with ClickUp-style folders holding docs, notes, sheets, artifacts, live artifacts and tasks.
 // @ts-nocheck
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { inv } from './api';
+import { inv, on } from './api';
 import { md } from './md';
+import { ComposerPalette, ComposerActiveChips, useComposerAssist } from './ComposerAssist';
 
 const icon = (paths) => ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">{paths}</svg>
@@ -33,6 +34,7 @@ export const KINDS = {
   artifact: { label: 'Artifact', icon: ArtI, tint: 'text-[#635BFF]' },
   live: { label: 'Live artifact', icon: LiveI, tint: 'text-pink-600' },
   task: { label: 'Task', icon: TaskI, tint: 'text-slate-600' },
+  opportunity: { label: 'Opportunity', icon: LiveI, tint: 'text-emerald-600' },
 };
 const CREATE = ['folder', 'doc', 'note', 'sheet', 'artifact', 'live', 'task'];
 const STATUS = [{ id: 'todo', label: 'To do', c: 'bg-slate-100 text-slate-600' }, { id: 'doing', label: 'In progress', c: 'bg-sky-50 text-sky-700' }, { id: 'review', label: 'Review', c: 'bg-amber-50 text-amber-700' }, { id: 'done', label: 'Done', c: 'bg-emerald-50 text-emerald-700' }];
@@ -365,7 +367,7 @@ export function TaskModal({ spaceId, folderId, spaces, owner = 'Me', onClose, on
 }
 
 // ------------------------------------------------------------------ space screen
-export function SpaceView({ spaceId, threads, onStartChat, onOpenChat, onDeleted, library, effortBar, spaces = [], owner }) {
+export function SpaceView({ spaceId, threads, onStartChat, onOpenChat, onRenameChat, onPinChat, onArchiveChat, onMoveChat, onDeleteChat, onDeleted, library, effortBar, renderPlusMenu, spaces = [], tools = [], owner, onOverlayChange, onEnableResearch }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [folder, setFolder] = useState(null); // current folder id (null = space root)
@@ -374,13 +376,41 @@ export function SpaceView({ spaceId, threads, onStartChat, onOpenChat, onDeleted
   const [menu, setMenu] = useState(null);
   const [moving, setMoving] = useState(null);
   const [renaming, setRenaming] = useState(null);
+  const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [text, setText] = useState('');
   const [libOpen, setLibOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [newTask, setNewTask] = useState(false);
+  const inputRef = useRef(null);
+  const spaceAssist = useComposerAssist({
+    text,
+    setText,
+    inputRef,
+    onEnableResearch,
+  });
   const load = () => spacesApi.get(spaceId).then((d) => { setData(d); setError(''); }).catch((e) => setError(String(e)));
-  useEffect(() => { setFolder(null); setData(null); load(); }, [spaceId]);
-  if (error) return <div className="p-8 text-sm text-rose-600">{error}</div>;
+  useEffect(() => { setFolder(null); setData(null); spaceAssist.resetAssist(); load(); }, [spaceId]);
+  useEffect(() => {
+    const un = on('space://updated', (p) => { if (p?.space_id === spaceId) load(); });
+    return () => { un.then((f) => f()); };
+  }, [spaceId]);
+  useEffect(() => {
+    onOverlayChange?.(Boolean(newTask || open || edit || moving || libOpen || menu || spaceAssist.trigger));
+    return () => onOverlayChange?.(false);
+  }, [newTask, open, edit, moving, libOpen, menu, spaceAssist.trigger, onOverlayChange]);
+  if (error) {
+    const gone = /not found/i.test(error);
+    return (
+      <div className="p-8 max-w-md">
+        <p className="text-sm font-semibold text-slate-800">{gone ? 'This space no longer exists.' : "Couldn't open this space."}</p>
+        <p className="text-xs text-slate-500 mt-1">{gone ? 'It was deleted. Its chats are back in Home.' : error}</p>
+        <div className="mt-3 flex gap-2">
+          {!gone && <button onClick={load} className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-indigo-50 text-[#635BFF] hover:bg-indigo-100">Try again</button>}
+          <button onClick={onDeleted} className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#635BFF] text-white hover:bg-[#5249e6]">Back to Home</button>
+        </div>
+      </div>
+    );
+  }
   if (!data) return <div className="p-8 text-sm text-slate-400">Opening space…</div>;
   const { space, nodes, files } = data;
   const byId = Object.fromEntries(nodes.map((x) => [x.id, x]));
@@ -388,7 +418,10 @@ export function SpaceView({ spaceId, threads, onStartChat, onOpenChat, onDeleted
   const folders = here.filter((x) => x.kind === 'folder');
   const items = here.filter((x) => x.kind !== 'folder');
   const trail = []; for (let f = folder; f; f = byId[f]?.parent_id) trail.unshift(byId[f]);
-  const chats = threads.filter((t) => t.spaceId === spaceId);
+  const chats = threads
+    .filter((t) => t.spaceId === spaceId && !t.archived)
+    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+  const archivedChats = threads.filter((t) => t.spaceId === spaceId && t.archived);
   const allFolders = nodes.filter((x) => x.kind === 'folder');
   const path = (id) => { const p = []; for (let f = id; f; f = byId[f]?.parent_id) p.unshift(byId[f]?.title); return p.join(' / '); };
 
@@ -400,7 +433,17 @@ export function SpaceView({ spaceId, threads, onStartChat, onOpenChat, onDeleted
       if (kind === 'folder') setRenaming(r.id); else setOpen(r.id);
     } catch (e) { setNotice(String(e)); }
   };
-  const send = (e) => { e?.preventDefault(); const t = text.trim(); if (!t) return; setText(''); onStartChat(t, spaceId); };
+  const send = (e) => {
+    e?.preventDefault();
+    const t = text.trim();
+    if (!t && !spaceAssist.activeSlash && !spaceAssist.mentions.length) return;
+    setText('');
+    onStartChat(t, spaceId, {
+      activeSlash: spaceAssist.activeSlash,
+      mentions: spaceAssist.mentions,
+      resetAssist: spaceAssist.resetAssist,
+    });
+  };
   const addFiles = async (list) => { setNotice(''); for (const f of list) { try { await spacesApi.upload(spaceId, f); } catch (e) { setNotice(String(e)); } } load(); };
 
   const Row = ({ n }) => {
@@ -436,71 +479,182 @@ export function SpaceView({ spaceId, threads, onStartChat, onOpenChat, onDeleted
   };
 
   return (
-    <div className="flex-1 flex min-h-0">
-      <div className="flex-1 min-w-0 overflow-y-auto">
-        <div className="max-w-3xl mx-auto px-6 py-8">
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <h1 className="text-2xl font-bold text-slate-900 break-words">{space.name}</h1>
-              {space.description && <p className="text-sm text-slate-500 mt-1 break-words">{space.description}</p>}
-              {space.goal && <p className="text-xs mt-2 inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full px-2.5 py-0.5">🎯 {space.goal}</p>}
+    <div className="flex-1 flex min-h-0 canvas-bg">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
+        <div className="flex-1 overflow-y-auto">
+          <div className="max-w-3xl mx-auto px-6 py-7">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h1 className="text-2xl font-semibold text-slate-900 tracking-tight break-words">{space.name}</h1>
+                {space.description && <p className="text-sm text-slate-500 mt-1 break-words">{space.description}</p>}
+                {space.goal && <p className="text-xs mt-2 inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full px-2.5 py-0.5">🎯 {space.goal}</p>}
+              </div>
+              <div className="relative">
+                <button onClick={() => setMenu(menu === 'space' ? null : 'space')} className={ghost} aria-label="Space options"><Dots /></button>
+                {menu === 'space' && <Menu onClose={() => setMenu(null)} items={[
+                  { label: 'Edit space', onClick: () => setEdit(true) },
+                  { sep: true },
+                  { label: 'Delete space', danger: true, onClick: async () => { if (confirm(`Delete the space "${space.name}" with all its folders and items? This can't be undone.`)) { await spacesApi.remove(spaceId); onDeleted(); } } },
+                ]} />}
+              </div>
             </div>
-            <div className="relative">
-              <button onClick={() => setMenu(menu === 'space' ? null : 'space')} className={ghost} aria-label="Space options"><Dots /></button>
-              {menu === 'space' && <Menu onClose={() => setMenu(null)} items={[
-                { label: 'Edit space', onClick: () => setEdit(true) },
-                { sep: true },
-                { label: 'Delete space', danger: true, onClick: async () => { if (confirm(`Delete the space "${space.name}" with all its folders and items? This can't be undone.`)) { await spacesApi.remove(spaceId); onDeleted(); } } },
-              ]} />}
-            </div>
-          </div>
 
-          {/* create toolbar above the chat box */}
-          <div className="mt-7 flex flex-wrap items-center gap-1.5">
-            {CREATE.map((k) => { const K = KINDS[k]; return (
-              <button key={k} onClick={() => create(k)} className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-white border border-indigo-100 hover:border-indigo-300 text-slate-700">
-                <K.icon className={`w-3.5 h-3.5 ${K.tint}`} />{K.label}
-              </button>); })}
-            {folder && <span className="text-[11px] text-slate-400 ml-1">in {byId[folder]?.title}</span>}
-          </div>
-          <form onSubmit={send} className="mt-2 bg-white rounded-2xl border border-indigo-100 shadow-sm p-3">
-            <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) send(e); }}
-              placeholder={`Message ${space.name}…`} aria-label="Message" className="w-full resize-none text-sm focus:outline-none select-text" />
-            <div className="flex items-center justify-between">
-              <label className="w-7 h-7 rounded-full bg-indigo-50/70 hover:bg-indigo-100 flex items-center justify-center text-[#635BFF] cursor-pointer" title="Add files to this space">
-                <Plus className="w-4 h-4" /><input type="file" multiple className="hidden" onChange={(e) => addFiles(Array.from(e.target.files || []))} />
-              </label>
-              <button type="submit" disabled={!text.trim()} aria-label="Send" className="w-8 h-8 rounded-full bg-[#635BFF] disabled:opacity-40 text-white flex items-center justify-center"><Up className="w-4 h-4" /></button>
+            {/* create toolbar */}
+            <div className="mt-6 flex flex-wrap items-center gap-1.5">
+              {CREATE.map((k) => { const K = KINDS[k]; return (
+                <button key={k} onClick={() => create(k)} className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-white/95 border border-[#e6e7f0] hover:border-[#6d57ff]/40 text-slate-700 transition shadow-2xs">
+                  <K.icon className={`w-3.5 h-3.5 ${K.tint}`} />{K.label}
+                </button>); })}
+              {folder && <span className="text-[11px] text-slate-400 ml-1">in {byId[folder]?.title}</span>}
             </div>
-          </form>
-          {effortBar}
-          {notice && <p className="mt-2 text-xs text-rose-600">{notice}</p>}
+            {notice && <p className="mt-2 text-xs text-rose-600">{notice}</p>}
 
-          {/* contents */}
-          <div className="mt-8">
-            <nav aria-label="Folder path" className="flex items-center gap-1 text-xs mb-2 flex-wrap">
-              <button onClick={() => setFolder(null)} className={`font-semibold ${folder ? 'text-slate-500 hover:text-[#635BFF]' : 'text-slate-900'}`}>{space.name}</button>
-              {trail.map((f) => <React.Fragment key={f.id}><Chev className="w-3 h-3 text-slate-300" /><button onClick={() => setFolder(f.id)} className="font-semibold text-slate-500 hover:text-[#635BFF] last:text-slate-900">{f.title}</button></React.Fragment>)}
-            </nav>
-            {!folders.length && !items.length && <p className="text-sm text-slate-400 px-3 py-6 border border-dashed border-indigo-100 rounded-xl text-center">Empty. Create a folder, doc, note, sheet, artifact or task with the buttons above.</p>}
-            <div className="space-y-0.5">{folders.map((n) => <Row key={n.id} n={n} />)}{items.map((n) => <Row key={n.id} n={n} />)}</div>
-          </div>
-
-          {chats.length > 0 && (
-            <div className="mt-8">
-              <p className="text-xs font-bold text-slate-800 mb-1.5">Chats in this space</p>
-              {chats.map((t) => (
-                <button key={t.id} onClick={() => onOpenChat(t.id)} className="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-indigo-50/50 text-left">
-                  <Chat className="w-4 h-4 text-slate-400" /><span className="flex-1 truncate text-[13px] text-slate-800">{t.title}</span><span className="text-[10px] text-slate-400">{t.updated}</span>
-                </button>
-              ))}
+            {/* contents */}
+            <div className="mt-6">
+              <nav aria-label="Folder path" className="flex items-center gap-1 text-xs mb-2 flex-wrap">
+                <button onClick={() => setFolder(null)} className={`font-semibold ${folder ? 'text-slate-500 hover:text-[#6d57ff]' : 'text-slate-900'}`}>{space.name}</button>
+                {trail.map((f) => <React.Fragment key={f.id}><Chev className="w-3 h-3 text-slate-300" /><button onClick={() => setFolder(f.id)} className="font-semibold text-slate-500 hover:text-[#6d57ff] last:text-slate-900">{f.title}</button></React.Fragment>)}
+              </nav>
+              {!folders.length && !items.length && <p className="text-sm text-slate-400 px-3 py-6 border border-dashed border-[#e6e7f0] bg-white/60 rounded-xl text-center">Empty. Create a folder, doc, note, sheet, artifact or task with the buttons above.</p>}
+              <div className="space-y-0.5">{folders.map((n) => <Row key={n.id} n={n} />)}{items.map((n) => <Row key={n.id} n={n} />)}</div>
             </div>
-          )}
+
+            {(chats.length > 0 || archivedChats.length > 0) && (
+              <div className="mt-8">
+                <p className="text-xs font-semibold text-slate-800 mb-1.5">Chats in this space</p>
+                <div className="space-y-0.5">
+                  {chats.map((t) => (
+                    <div key={t.id} className="group relative flex items-center gap-1 rounded-xl hover:bg-white/80 pr-1" data-space-chat-row={t.id}>
+                      <button onClick={() => onOpenChat(t.id)} className="flex-1 min-w-0 flex items-center gap-3 px-3 py-2 text-left">
+                        <Chat className="w-4 h-4 text-slate-400 shrink-0" />
+                        <span className="flex-1 truncate text-[13px] text-slate-800">{t.title}</span>
+                        {t.pinned && <span className="text-[10px] px-1.5 py-0.2 rounded-full m-active-tint text-[#6d57ff] font-medium">Pinned</span>}
+                        <span className="text-[10px] text-slate-400">{t.updated}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-space-chat-menu={t.id}
+                        onClick={(e) => { e.stopPropagation(); setMenu(menu === 'chat:' + t.id ? null : 'chat:' + t.id); }}
+                        className="p-1.5 rounded-md text-slate-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-white hover:text-[#6d57ff] cursor-pointer"
+                        aria-label={`More for ${t.title}`}
+                      >
+                        <Dots />
+                      </button>
+                      {menu === 'chat:' + t.id && (
+                        <Menu onClose={() => setMenu(null)} items={[
+                          onRenameChat && { label: 'Rename', onClick: () => { const name = window.prompt('Rename chat', t.title); if (name != null) onRenameChat(t.id, name); } },
+                          onPinChat && { label: t.pinned ? 'Unpin' : 'Pin', onClick: () => onPinChat(t.id) },
+                          onArchiveChat && { label: t.archived ? 'Unarchive' : 'Archive', onClick: () => onArchiveChat(t.id) },
+                          onMoveChat && { label: 'Move to Home (no space)', onClick: () => onMoveChat(t.id, null) },
+                          ...(onMoveChat ? spaces.filter((sp) => sp.id !== spaceId).map((sp) => ({ label: `Move to ${sp.name}`, onClick: () => onMoveChat(t.id, sp.id) })) : []),
+                          onDeleteChat && { sep: true },
+                          onDeleteChat && { label: 'Delete', danger: true, onClick: () => { if (window.confirm(`Delete the chat "${t.title}"? This can't be undone.`)) onDeleteChat(t.id); } },
+                        ]} />
+                      )}
+                    </div>
+                  ))}
+                </div>
+                {archivedChats.length > 0 && (
+                  <div className="mt-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowArchivedChats((v) => !v)}
+                      className="text-[11px] font-semibold text-slate-400 hover:text-slate-600 px-2 py-1"
+                    >
+                      {showArchivedChats ? '▾' : '▸'} Archived ({archivedChats.length})
+                    </button>
+                    {showArchivedChats && (
+                      <div className="space-y-0.5 mt-1 opacity-75">
+                        {archivedChats.map((t) => (
+                          <div key={t.id} className="group relative flex items-center gap-1 rounded-xl hover:bg-white/80 pr-1">
+                            <button onClick={() => onOpenChat(t.id)} className="flex-1 min-w-0 flex items-center gap-3 px-3 py-1.5 text-left">
+                              <Chat className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span className="flex-1 truncate text-[12px] text-slate-600">{t.title}</span>
+                              <span className="text-[10px] text-slate-400">{t.updated}</span>
+                            </button>
+                            {onArchiveChat && (
+                              <button type="button" onClick={() => onArchiveChat(t.id)} className="text-[10px] text-[#6d57ff] hover:underline px-2">Unarchive</button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Agent Chat Box anchored BELOW the Space screen + Model/Effort/Approval pills below */}
+        <div className="border-t border-[#e6e7f0] bg-[#f6f6fb]/85 backdrop-blur-sm px-6 pt-3 pb-3 shrink-0">
+          <div className="max-w-3xl mx-auto">
+            <form onSubmit={send} className="relative m-composer-ring">
+              <div className="m-composer-inner p-3">
+                <ComposerPalette
+                  trigger={spaceAssist.trigger}
+                  placement="top"
+                  threads={threads}
+                  spaces={spaces}
+                  tools={tools}
+                  onPickSlash={spaceAssist.onPickSlash}
+                  onPickMention={spaceAssist.onPickMention}
+                  onClose={() => spaceAssist.setTrigger(null)}
+                  selectedIndex={spaceAssist.selectedIndex}
+                  onCountChange={(c) => { spaceAssist.countRef.current = c; }}
+                  onSelectByIndexRef={spaceAssist.selectByIndexRef}
+                />
+                <ComposerActiveChips
+                  activeSlash={spaceAssist.activeSlash}
+                  onClearSlash={() => spaceAssist.setActiveSlash(null)}
+                  mentions={spaceAssist.mentions}
+                  onRemoveMention={(mid) => spaceAssist.setMentions((prev) => prev.filter((m) => m.id !== mid))}
+                />
+                <textarea
+                  ref={inputRef}
+                  rows={2}
+                  value={text}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setText(v);
+                    e.target.style.height = 'auto';
+                    e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
+                    spaceAssist.syncTrigger(v, e.target.selectionStart);
+                  }}
+                  onClick={(e) => spaceAssist.syncTrigger(e.currentTarget.value, e.currentTarget.selectionStart)}
+                  onKeyUp={(e) => {
+                    if (!['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+                      spaceAssist.syncTrigger(e.currentTarget.value, e.currentTarget.selectionStart);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (spaceAssist.handleKeyDown(e)) return;
+                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(e); }
+                  }}
+                  placeholder={spaceAssist.activeSlash ? `${spaceAssist.activeSlash.cmd}: ${spaceAssist.activeSlash.desc}` : `Message ${space.name}… (/ for commands, @ to mention)`}
+                  aria-label="Message"
+                  className="w-full resize-none text-sm focus:outline-none select-text max-h-48 overflow-y-auto leading-relaxed bg-transparent"
+                />
+                <div className="flex items-center justify-between pt-1.5 mt-1 border-t border-[#e6e7f0]">
+                  {renderPlusMenu ? renderPlusMenu({
+                    onUploadFiles: addFiles,
+                    onAddFolder: async () => { try { await spacesApi.pickFolder(spaceId); load(); } catch (e) { setNotice(String(e)); } },
+                  }) : (
+                    <label className="w-7 h-7 rounded-full bg-[#f6f6fb] border border-[#e6e7f0] hover:bg-white flex items-center justify-center text-[#6d57ff] cursor-pointer" title="Add files to this space">
+                      <Plus className="w-4 h-4" /><input type="file" multiple className="hidden" onChange={(e) => addFiles(Array.from(e.target.files || []))} />
+                    </label>
+                  )}
+                  <button type="submit" disabled={!text.trim() && !spaceAssist.activeSlash && !spaceAssist.mentions.length} aria-label="Send" className="w-8 h-8 rounded-full m-brand-btn disabled:opacity-40 flex items-center justify-center cursor-pointer"><Up className="w-4 h-4" /></button>
+                </div>
+              </div>
+            </form>
+            {effortBar}
+          </div>
         </div>
       </div>
 
       {/* space details column */}
-      <aside className="hidden xl:block w-72 shrink-0 border-l border-indigo-100/80 overflow-y-auto p-4 space-y-4 bg-[#FCFCFE]" aria-label="Space details">
+      <aside className="hidden xl:block w-72 shrink-0 border-l border-[#e6e7f0] overflow-y-auto p-4 space-y-4 bg-[#f6f6fb]" aria-label="Space details">
         <section>
           <div className="flex items-center justify-between"><p className="text-xs font-bold text-slate-800">Instructions</p><button onClick={() => setEdit(true)} className="text-[11px] font-semibold text-[#635BFF] hover:underline">Edit</button></div>
           <p className="text-[11px] text-slate-500 mt-1 whitespace-pre-wrap break-words line-clamp-[12]">{space.instructions || 'No instructions yet. Add rules every chat here should follow.'}</p>

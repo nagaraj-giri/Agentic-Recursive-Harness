@@ -6,7 +6,7 @@ import { api, inv } from './api';
 export const CATALOG = [
   { id: 'anthropic', name: 'Anthropic', preset: 'anthropic', keyUrl: 'https://console.anthropic.com/settings/keys', app: 'claude-code', appName: 'Claude Code', appNote: 'Use your Claude Pro or Max plan' },
   { id: 'openai', name: 'OpenAI', preset: 'openai', keyUrl: 'https://platform.openai.com/api-keys', app: 'codex', appName: 'Codex', appNote: 'Use your ChatGPT plan' },
-  { id: 'gemini', name: 'Google Gemini', preset: 'gemini', keyUrl: 'https://aistudio.google.com/apikey', app: 'gemini-cli', appName: 'Gemini CLI', appNote: 'Use your Google account' },
+  { id: 'gemini', name: 'Google Gemini / Antigravity', preset: 'gemini', keyUrl: 'https://aistudio.google.com/apikey', app: 'antigravity', appName: 'Antigravity (agy)', appNote: 'Use your Google Antigravity account' },
   { id: 'kimi', name: 'Kimi (Moonshot)', preset: 'kimi', keyUrl: 'https://platform.moonshot.ai/console/api-keys', app: 'kimi', appName: 'Kimi CLI', appNote: 'Use your Kimi account' },
   { id: 'deepseek', name: 'DeepSeek', preset: 'deepseek', keyUrl: 'https://platform.deepseek.com/api_keys' },
   { id: 'zai', name: 'Z.ai (GLM)', preset: 'zai', keyUrl: 'https://z.ai/manage-apikey/apikey-list', plans: [{ preset: 'zai', label: 'Pay as you go' }, { preset: 'zai-coding', label: 'GLM Coding Plan' }] },
@@ -14,7 +14,7 @@ export const CATALOG = [
   { id: 'nvidia', name: 'NVIDIA', preset: 'nvidia', keyUrl: 'https://build.nvidia.com/settings/api-keys' },
   { id: 'ollama', name: 'Ollama (local)', preset: 'ollama', local: true },
 ];
-export const APP_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', 'gemini-cli': 'Gemini CLI', kimi: 'Kimi CLI', 'qwen-code': 'Qwen Code' };
+export const APP_NAMES = { antigravity: 'Antigravity', 'claude-code': 'Claude Code', codex: 'Codex', 'gemini-cli': 'Gemini CLI', kimi: 'Kimi CLI', 'qwen-code': 'Qwen Code' };
 export const providerLabel = (id) => {
   if (id?.startsWith('cli:')) return APP_NAMES[id.slice(4)] || id.slice(4);
   return CATALOG.find((c) => c.id === id)?.name || id;
@@ -199,7 +199,7 @@ export function useModelChoice() {
   return [choice, setChoice];
 }
 
-export function ModelMenu({ choice, onPick, onClose }) {
+export function ModelMenu({ choice, onPick, onClose, placement = 'top' }) {
   const [providers, setProviders] = useState([]);
   const [def, setDef] = useState('');
   const [models, setModels] = useState({});
@@ -215,8 +215,9 @@ export function ModelMenu({ choice, onPick, onClose }) {
     }).catch(() => {});
   }, []);
   const ql = q.toLowerCase();
+  const pos = placement === 'bottom' ? 'top-full mt-1.5' : 'bottom-full mb-1.5';
   return (
-    <div className="absolute bottom-full mb-1.5 left-0 w-80 max-h-96 flex flex-col bg-white rounded-xl shadow-lg border border-indigo-100 z-30">
+    <div className={`absolute ${pos} left-0 w-80 max-h-[min(24rem,calc(100vh-220px))] flex flex-col bg-white rounded-xl shadow-lg border border-indigo-100 z-30`}>
       <div className="p-2 border-b border-indigo-50">
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && onClose()} placeholder="Search models" aria-label="Search models"
           className="w-full text-xs border border-indigo-100 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#635BFF]/40 select-text" />
