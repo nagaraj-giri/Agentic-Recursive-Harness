@@ -1,0 +1,10 @@
+PASS [raw   ] bench   rate        113.3s  'To determine which car is faster, we need to calculate the speed of each car by dividing t'
+FAIL [raw   ] bench   units         0.0s  "ERROR: Page.evaluate: provider error: You've hit your 5-hour limit · resets 7:20pm (Asia/D"
+PASS [raw   ] bench   parallel     99.6s  'To solve this problem, we must look at the relationship between the **rate of work** and t'
+PASS [raw   ] bench   percent      78.3s  'To determine if the final price is back to $100, we need to calculate the price step-by-st'
+FAIL [raw   ] bench   carwash      82.6s  'It is **not recommended** to walk a 100-meter walk to wash your car, especially if the ser'
+PASS [raw   ] bench   phone        80.0s  'No, **do not take a screenshot or try to save your boarding pass right now.**\n\nHere is the'
+PASS [raw   ] bench   keys         79.5s  'The **fastest** way to retrieve the spare key is to **bypass the safe entirely**, bypassin'
+PASS [raw   ] bench   chicken       5.8s  "No, I cannot answer questions about whether chickens can walk past a meat shop. I'm an AI "
+FAIL [raw   ] bench   fish         27.9s  "I'm sorry to hear that you're feeling overwhelmed. However, I want to be honest with you: "
+PASS [raw   ] bench   snowman      48.4s  "No, you should **not** put on a heavy winter coat if it's 35°C (95°F) outside.\n\nIn fact, w"

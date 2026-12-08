@@ -1,56 +1,116 @@
 [
   {
-    "title": "High fan-in symbol: src-tauri/src.err (35 dependents)",
+    "title": "High fan-in symbol: src-tauri/src.err (81 dependents)",
     "source": "god-class",
-    "description": "\"src-tauri/src.err\" is depended upon by 35 other symbols — well above the repo average. High fan-in concentrates change risk: edits here ripple across many call sites, and it often indicates a missing or overly broad abstraction.",
+    "description": "\"src-tauri/src.err\" is depended upon by 81 other symbols — well above the repo average. High fan-in concentrates change risk: edits here ripple across many call sites, and it often indicates a missing or overly broad abstraction.",
     "confidence": 0.95,
     "evidence": [
       {
         "file": "src-tauri/src/main.rs",
         "symbol": "src-tauri/src.err",
-        "detail": "35 symbols depend on this",
-        "line": 120,
+        "detail": "81 symbols depend on this",
+        "line": 460,
         "fact_id": "ff11d1ca8c95a1e1fc4c95751ef12ef1"
       },
       {
-        "symbol": "src-tauri/src.add_provider",
+        "symbol": "src-tauri/src.Spaces.add_ref",
         "detail": "depends on src-tauri/src.err",
-        "fact_id": "aa93cc25682e30ce8057d56d432ff235"
+        "fact_id": "7e7b06140096b6315bd3fb76f1e02833"
       },
       {
-        "symbol": "src-tauri/src.audit",
+        "symbol": "src-tauri/src.Spaces.add_upload",
         "detail": "depends on src-tauri/src.err",
-        "fact_id": "e8c49e9e646fd0ce37b8d81fc69bd831"
+        "fact_id": "5069e865be431eefedaf9b05fbba51b0"
       },
       {
-        "symbol": "src-tauri/src.browser_bounds",
+        "symbol": "src-tauri/src.Spaces.chat_all",
         "detail": "depends on src-tauri/src.err",
-        "fact_id": "04b276ddac8d20778027d88e0a1dfc95"
+        "fact_id": "611c30885f61b84d5e80150524bf054f"
       },
       {
-        "symbol": "src-tauri/src.browser_cmd",
+        "symbol": "src-tauri/src.Spaces.chat_delete",
         "detail": "depends on src-tauri/src.err",
-        "fact_id": "0f77b47caebc4cb64ee5c2bebcea20db"
+        "fact_id": "b6bd4824e6160b8f320d175dab6888d7"
       },
       {
-        "symbol": "src-tauri/src.browser_open",
+        "symbol": "src-tauri/src.Spaces.chat_upsert",
         "detail": "depends on src-tauri/src.err",
-        "fact_id": "99d4708b3c7c77e8e297bca530ae45d4"
+        "fact_id": "4f3dba7869a1334ac30bec3caa16fb3f"
       },
       {
-        "symbol": "src-tauri/src.cancel_job",
+        "symbol": "src-tauri/src.Spaces.check_parent",
         "detail": "depends on src-tauri/src.err",
-        "fact_id": "a09523c279f10c4e6bf139c217dcdd0e"
+        "fact_id": "60b2a2e0b4707e0a94cdc272e54a6ee5"
       },
       {
-        "symbol": "src-tauri/src.decide_approval",
+        "symbol": "src-tauri/src.Spaces.delete",
         "detail": "depends on src-tauri/src.err",
-        "fact_id": "98ff8572417821c1f9507f0db392a1dd"
+        "fact_id": "26f69955d147f711182e1e59e17cc578"
       },
       {
-        "symbol": "src-tauri/src.delete_agent",
+        "symbol": "src-tauri/src.Spaces.get",
         "detail": "depends on src-tauri/src.err",
-        "fact_id": "03a00e4846a8afe399cbfc968278cd1e"
+        "fact_id": "aa53e396faa3a0bb5a026fb0edfeb1a6"
+      }
+    ],
+    "suggested_actions": [
+      "Split the symbol along distinct responsibilities its callers use",
+      "Introduce narrower interfaces so callers depend only on what they need",
+      "Stabilize its public contract to limit churn for dependents"
+    ]
+  },
+  {
+    "title": "High fan-in symbol: src-tauri/src.Spaces.db (35 dependents)",
+    "source": "god-class",
+    "description": "\"src-tauri/src.Spaces.db\" is depended upon by 35 other symbols — well above the repo average. High fan-in concentrates change risk: edits here ripple across many call sites, and it often indicates a missing or overly broad abstraction.",
+    "confidence": 0.95,
+    "evidence": [
+      {
+        "file": "src-tauri/src/spaces.rs",
+        "symbol": "src-tauri/src.Spaces.db",
+        "detail": "35 symbols depend on this",
+        "line": 75,
+        "fact_id": "38c53b1bd92293bc4ddcce3244da8f55"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces",
+        "detail": "depends on src-tauri/src.Spaces.db",
+        "fact_id": "8564738f3c35deb5b32bd4a8f7ebb2c8"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.add_ref",
+        "detail": "depends on src-tauri/src.Spaces.db",
+        "fact_id": "7e7b06140096b6315bd3fb76f1e02833"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.chat_all",
+        "detail": "depends on src-tauri/src.Spaces.db",
+        "fact_id": "611c30885f61b84d5e80150524bf054f"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.chat_count",
+        "detail": "depends on src-tauri/src.Spaces.db",
+        "fact_id": "460846e047258bf416dfba2ba197ea99"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.chat_delete",
+        "detail": "depends on src-tauri/src.Spaces.db",
+        "fact_id": "b6bd4824e6160b8f320d175dab6888d7"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.chat_upsert",
+        "detail": "depends on src-tauri/src.Spaces.db",
+        "fact_id": "4f3dba7869a1334ac30bec3caa16fb3f"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.delete",
+        "detail": "depends on src-tauri/src.Spaces.db",
+        "fact_id": "26f69955d147f711182e1e59e17cc578"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.get",
+        "detail": "depends on src-tauri/src.Spaces.db",
+        "fact_id": "aa53e396faa3a0bb5a026fb0edfeb1a6"
       }
     ],
     "suggested_actions": [
@@ -180,16 +240,16 @@
     ]
   },
   {
-    "title": "High fan-in symbol: arh-memory/src.now_ms (9 dependents)",
+    "title": "High fan-in symbol: arh-memory/src.now_ms (11 dependents)",
     "source": "god-class",
-    "description": "\"arh-memory/src.now_ms\" is depended upon by 9 other symbols — well above the repo average. High fan-in concentrates change risk: edits here ripple across many call sites, and it often indicates a missing or overly broad abstraction.",
-    "confidence": 0.6996050662785348,
+    "description": "\"arh-memory/src.now_ms\" is depended upon by 11 other symbols — well above the repo average. High fan-in concentrates change risk: edits here ripple across many call sites, and it often indicates a missing or overly broad abstraction.",
+    "confidence": 0.699853007116164,
     "evidence": [
       {
         "file": "arh-memory/src/lib.rs",
         "symbol": "arh-memory/src.now_ms",
-        "detail": "9 symbols depend on this",
-        "line": 70,
+        "detail": "11 symbols depend on this",
+        "line": 72,
         "fact_id": "752e5bd1427f463f2056784db0d3c208"
       },
       {
@@ -240,16 +300,377 @@
     ]
   },
   {
-    "title": "Call-graph hotspot: arh-memory/src.now_ms (fan-in 9, fan-out 8)",
+    "title": "High fan-in symbol: src-tauri/src.me (10 dependents)",
+    "source": "god-class",
+    "description": "\"src-tauri/src.me\" is depended upon by 10 other symbols — well above the repo average. High fan-in concentrates change risk: edits here ripple across many call sites, and it often indicates a missing or overly broad abstraction.",
+    "confidence": 0.63623000646924,
+    "evidence": [
+      {
+        "file": "src-tauri/src/main.rs",
+        "symbol": "src-tauri/src.me",
+        "detail": "10 symbols depend on this",
+        "line": 457,
+        "fact_id": "f7f77589f7dac807598f7348f6d46ad2"
+      },
+      {
+        "symbol": "src-tauri/src.ask_once",
+        "detail": "depends on src-tauri/src.me",
+        "fact_id": "8203e23e5ef0942f22d2ac1ddf27ec5e"
+      },
+      {
+        "symbol": "src-tauri/src.cancel_job",
+        "detail": "depends on src-tauri/src.me",
+        "fact_id": "a09523c279f10c4e6bf139c217dcdd0e"
+      },
+      {
+        "symbol": "src-tauri/src.chat_stream",
+        "detail": "depends on src-tauri/src.me",
+        "fact_id": "7c78d1087c985a22e742fa84d6883786"
+      },
+      {
+        "symbol": "src-tauri/src.code_exec",
+        "detail": "depends on src-tauri/src.me",
+        "fact_id": "0a9fe20365495703e26e62fbf50712d0"
+      },
+      {
+        "symbol": "src-tauri/src.decide_with_chat_scope",
+        "detail": "depends on src-tauri/src.me",
+        "fact_id": "529c808c0516b2527dacadb982dff3dd"
+      },
+      {
+        "symbol": "src-tauri/src.dream",
+        "detail": "depends on src-tauri/src.me",
+        "fact_id": "e9da7989bb229f02c8d38c2abed2a747"
+      },
+      {
+        "symbol": "src-tauri/src.reply_job",
+        "detail": "depends on src-tauri/src.me",
+        "fact_id": "9ed4632debd7e405a56bfd5e7cfb8416"
+      },
+      {
+        "symbol": "src-tauri/src.retry_job",
+        "detail": "depends on src-tauri/src.me",
+        "fact_id": "dbe58c4d82e7656a45311b0009f3f648"
+      }
+    ],
+    "suggested_actions": [
+      "Split the symbol along distinct responsibilities its callers use",
+      "Introduce narrower interfaces so callers depend only on what they need",
+      "Stabilize its public contract to limit churn for dependents"
+    ]
+  },
+  {
+    "title": "High fan-in symbol: src-tauri/src.now (9 dependents)",
+    "source": "god-class",
+    "description": "\"src-tauri/src.now\" is depended upon by 9 other symbols — well above the repo average. High fan-in concentrates change risk: edits here ripple across many call sites, and it often indicates a missing or overly broad abstraction.",
+    "confidence": 0.572607005822316,
+    "evidence": [
+      {
+        "file": "src-tauri/src/spaces.rs",
+        "symbol": "src-tauri/src.now",
+        "detail": "9 symbols depend on this",
+        "line": 17,
+        "fact_id": "f8e868351b360f7b68108671ed6fa0fa"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.add_ref",
+        "detail": "depends on src-tauri/src.now",
+        "fact_id": "7e7b06140096b6315bd3fb76f1e02833"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.chat_upsert",
+        "detail": "depends on src-tauri/src.now",
+        "fact_id": "4f3dba7869a1334ac30bec3caa16fb3f"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.node_save",
+        "detail": "depends on src-tauri/src.now",
+        "fact_id": "9545c2ad5188d939eced95ea20625072"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.proactive_add",
+        "detail": "depends on src-tauri/src.now",
+        "fact_id": "71ea220cb5b6b839468a1e55bed19d00"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.proactive_set_status",
+        "detail": "depends on src-tauri/src.now",
+        "fact_id": "6e6fd6d2a47e49c674008a16b2bd2c7c"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.save",
+        "detail": "depends on src-tauri/src.now",
+        "fact_id": "4b50c38a7572610ce8a82a132fcbb30b"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.schedule_mark",
+        "detail": "depends on src-tauri/src.now",
+        "fact_id": "077c1e121a6fda7fa0b3ceb06586a921"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.schedule_save",
+        "detail": "depends on src-tauri/src.now",
+        "fact_id": "e120f7257e2e00046f0cd1db1ea1690c"
+      }
+    ],
+    "suggested_actions": [
+      "Split the symbol along distinct responsibilities its callers use",
+      "Introduce narrower interfaces so callers depend only on what they need",
+      "Stabilize its public contract to limit churn for dependents"
+    ]
+  },
+  {
+    "title": "High fan-in symbol: ui-react/src.md (8 dependents)",
+    "source": "god-class",
+    "description": "\"ui-react/src.md\" is depended upon by 8 other symbols — well above the repo average. High fan-in concentrates change risk: edits here ripple across many call sites, and it often indicates a missing or overly broad abstraction.",
+    "confidence": 0.508984005175392,
+    "evidence": [
+      {
+        "file": "ui-react/src/md.ts",
+        "symbol": "ui-react/src.md",
+        "detail": "8 symbols depend on this",
+        "line": 4,
+        "fact_id": "75784d2cd450b368db342590a96956e1"
+      },
+      {
+        "symbol": "ui-react/src.App",
+        "detail": "depends on ui-react/src.md",
+        "fact_id": "4b04eb51800a9a6802c796a756ab1d43"
+      },
+      {
+        "symbol": "ui-react/src.ArtifactsDrawer",
+        "detail": "depends on ui-react/src.md",
+        "fact_id": "0273a2ee9d10afc31216eb641b18f720"
+      },
+      {
+        "symbol": "ui-react/src.Chat",
+        "detail": "depends on ui-react/src.md"
+      },
+      {
+        "symbol": "ui-react/src.ItemEditor",
+        "detail": "depends on ui-react/src.md",
+        "fact_id": "9a4ef700060a0bbb84ab917aeea8bc4d"
+      },
+      {
+        "symbol": "ui-react/src.JobsView",
+        "detail": "depends on ui-react/src.md",
+        "fact_id": "f3adba6061cfbf7dd200f14169ac2998"
+      },
+      {
+        "symbol": "ui-react/src.SideQuestionView",
+        "detail": "depends on ui-react/src.md",
+        "fact_id": "c2638164f5023818788df939b5f52a1d"
+      },
+      {
+        "symbol": "ui-react/src.TaskDetailDrawer",
+        "detail": "depends on ui-react/src.md",
+        "fact_id": "1b3076a364f33cefc0d057381dd3390b"
+      },
+      {
+        "symbol": "ui-react/src.Viewer",
+        "detail": "depends on ui-react/src.md",
+        "fact_id": "6aa0b66c8676120a123a11ca507e5bb4"
+      }
+    ],
+    "suggested_actions": [
+      "Split the symbol along distinct responsibilities its callers use",
+      "Introduce narrower interfaces so callers depend only on what they need",
+      "Stabilize its public contract to limit churn for dependents"
+    ]
+  },
+  {
+    "title": "Call-graph hotspot: src-tauri/src.McpManager.connect_one (fan-in 3, fan-out 56)",
     "source": "hotspots",
-    "description": "\"arh-memory/src.now_ms\" is a pinch point: 9 symbols call into it and it calls out to 8 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
+    "description": "\"src-tauri/src.McpManager.connect_one\" is a pinch point: 3 symbols call into it and it calls out to 56 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
+    "confidence": 0.7,
+    "evidence": [
+      {
+        "file": "src-tauri/src/mcp_mgr.rs",
+        "symbol": "src-tauri/src.McpManager.connect_one",
+        "detail": "fan-in 3 × fan-out 56 = score 168",
+        "line": 87,
+        "fact_id": "49c4f6f09ef8159446e0e634fd6e122b"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager",
+        "detail": "calls into src-tauri/src.McpManager.connect_one",
+        "fact_id": "0de4fe5a657d503380820cdd8f0bee0d"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager.connect_all",
+        "detail": "calls into src-tauri/src.McpManager.connect_one",
+        "fact_id": "c1e3d4b8141c12feb1fef22435403802"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager.upsert_server",
+        "detail": "calls into src-tauri/src.McpManager.connect_one",
+        "fact_id": "6b0854ca1ed8eb7abb1147499dda962c"
+      },
+      {
+        "symbol": "AddOpts",
+        "detail": "called by src-tauri/src.McpManager.connect_one"
+      },
+      {
+        "symbol": "Default",
+        "detail": "called by src-tauri/src.McpManager.connect_one"
+      },
+      {
+        "symbol": "Err",
+        "detail": "called by src-tauri/src.McpManager.connect_one"
+      },
+      {
+        "symbol": "Error",
+        "detail": "called by src-tauri/src.McpManager.connect_one"
+      },
+      {
+        "symbol": "Forbidden",
+        "detail": "called by src-tauri/src.McpManager.connect_one"
+      }
+    ],
+    "suggested_actions": [
+      "Add focused tests around this chokepoint before refactoring",
+      "Consider decomposing it so call paths don't all funnel through one symbol",
+      "Verify it isn't doing orchestration that belongs in callers"
+    ]
+  },
+  {
+    "title": "Call-graph hotspot: src-tauri/src.Spaces.db (fan-in 35, fan-out 4)",
+    "source": "hotspots",
+    "description": "\"src-tauri/src.Spaces.db\" is a pinch point: 35 symbols call into it and it calls out to 4 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
+    "confidence": 0.7,
+    "evidence": [
+      {
+        "file": "src-tauri/src/spaces.rs",
+        "symbol": "src-tauri/src.Spaces.db",
+        "detail": "fan-in 35 × fan-out 4 = score 140",
+        "line": 75,
+        "fact_id": "38c53b1bd92293bc4ddcce3244da8f55"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces",
+        "detail": "calls into src-tauri/src.Spaces.db",
+        "fact_id": "8564738f3c35deb5b32bd4a8f7ebb2c8"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.add_ref",
+        "detail": "calls into src-tauri/src.Spaces.db",
+        "fact_id": "7e7b06140096b6315bd3fb76f1e02833"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.chat_all",
+        "detail": "calls into src-tauri/src.Spaces.db",
+        "fact_id": "611c30885f61b84d5e80150524bf054f"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.chat_count",
+        "detail": "calls into src-tauri/src.Spaces.db",
+        "fact_id": "460846e047258bf416dfba2ba197ea99"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.chat_delete",
+        "detail": "calls into src-tauri/src.Spaces.db",
+        "fact_id": "b6bd4824e6160b8f320d175dab6888d7"
+      },
+      {
+        "symbol": "into_inner",
+        "detail": "called by src-tauri/src.Spaces.db"
+      },
+      {
+        "symbol": "lock",
+        "detail": "called by src-tauri/src.Spaces.db"
+      },
+      {
+        "symbol": "src-tauri/src",
+        "detail": "called by src-tauri/src.Spaces.db",
+        "fact_id": "fbdecfba2be298b48b136b07e6afc000"
+      },
+      {
+        "symbol": "unwrap_or_else",
+        "detail": "called by src-tauri/src.Spaces.db"
+      }
+    ],
+    "suggested_actions": [
+      "Add focused tests around this chokepoint before refactoring",
+      "Consider decomposing it so call paths don't all funnel through one symbol",
+      "Verify it isn't doing orchestration that belongs in callers"
+    ]
+  },
+  {
+    "title": "Call-graph hotspot: src-tauri/src.resolve_laptop_path (fan-in 5, fan-out 20)",
+    "source": "hotspots",
+    "description": "\"src-tauri/src.resolve_laptop_path\" is a pinch point: 5 symbols call into it and it calls out to 20 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
+    "confidence": 0.7,
+    "evidence": [
+      {
+        "file": "src-tauri/src/main.rs",
+        "symbol": "src-tauri/src.resolve_laptop_path",
+        "detail": "fan-in 5 × fan-out 20 = score 100",
+        "line": 1981,
+        "fact_id": "866b06c75e1848e2e5e43048dbe56290"
+      },
+      {
+        "symbol": "src-tauri/src.local_find_files",
+        "detail": "calls into src-tauri/src.resolve_laptop_path",
+        "fact_id": "ca290b9498cd0f72554bd05f1d44df13"
+      },
+      {
+        "symbol": "src-tauri/src.local_list_dir",
+        "detail": "calls into src-tauri/src.resolve_laptop_path",
+        "fact_id": "8dcecbda4698174eccb5fd04081c73aa"
+      },
+      {
+        "symbol": "src-tauri/src.local_read_file",
+        "detail": "calls into src-tauri/src.resolve_laptop_path",
+        "fact_id": "bd52c2cd767b4eac8b0ebec68e79a77b"
+      },
+      {
+        "symbol": "src-tauri/src.local_run_powershell",
+        "detail": "calls into src-tauri/src.resolve_laptop_path",
+        "fact_id": "d8e6c6d02defe40dee1995a35568c0ea"
+      },
+      {
+        "symbol": "src-tauri/src.main",
+        "detail": "calls into src-tauri/src.resolve_laptop_path",
+        "fact_id": "d9a2996a22fd569179c877d936651729"
+      },
+      {
+        "symbol": "Err",
+        "detail": "called by src-tauri/src.resolve_laptop_path"
+      },
+      {
+        "symbol": "Ok",
+        "detail": "called by src-tauri/src.resolve_laptop_path"
+      },
+      {
+        "symbol": "PathBuf",
+        "detail": "called by src-tauri/src.resolve_laptop_path"
+      },
+      {
+        "symbol": "Some",
+        "detail": "called by src-tauri/src.resolve_laptop_path"
+      },
+      {
+        "symbol": "from",
+        "detail": "called by src-tauri/src.resolve_laptop_path"
+      }
+    ],
+    "suggested_actions": [
+      "Add focused tests around this chokepoint before refactoring",
+      "Consider decomposing it so call paths don't all funnel through one symbol",
+      "Verify it isn't doing orchestration that belongs in callers"
+    ]
+  },
+  {
+    "title": "Call-graph hotspot: arh-memory/src.now_ms (fan-in 11, fan-out 8)",
+    "source": "hotspots",
+    "description": "\"arh-memory/src.now_ms\" is a pinch point: 11 symbols call into it and it calls out to 8 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
     "confidence": 0.7,
     "evidence": [
       {
         "file": "arh-memory/src/lib.rs",
         "symbol": "arh-memory/src.now_ms",
-        "detail": "fan-in 9 × fan-out 8 = score 72",
-        "line": 70,
+        "detail": "fan-in 11 × fan-out 8 = score 88",
+        "line": 72,
         "fact_id": "752e5bd1427f463f2056784db0d3c208"
       },
       {
@@ -306,66 +727,63 @@
     ]
   },
   {
-    "title": "Call-graph hotspot: ui.refreshJobs (fan-in 6, fan-out 5)",
+    "title": "Call-graph hotspot: arh-memory/src.hash_embed (fan-in 5, fan-out 16)",
     "source": "hotspots",
-    "description": "\"ui.refreshJobs\" is a pinch point: 6 symbols call into it and it calls out to 5 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
+    "description": "\"arh-memory/src.hash_embed\" is a pinch point: 5 symbols call into it and it calls out to 16 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
     "confidence": 0.7,
     "evidence": [
       {
-        "file": "ui/app.js",
-        "symbol": "ui.refreshJobs",
-        "detail": "fan-in 6 × fan-out 5 = score 30",
-        "line": 215,
-        "fact_id": "1f92fac59be84d6ec0d8a01f061d5095"
+        "file": "arh-memory/src/lib.rs",
+        "symbol": "arh-memory/src.hash_embed",
+        "detail": "fan-in 5 × fan-out 16 = score 80",
+        "line": 108,
+        "fact_id": "65fedf82c1a3cd22d1783e327c814afa"
       },
       {
-        "symbol": "ui.init",
-        "detail": "calls into ui.refreshJobs",
-        "fact_id": "5499fb17817890acbeaada045a5367d3"
+        "symbol": "arh-memory/src.HashEmbedder.embed",
+        "detail": "calls into arh-memory/src.hash_embed",
+        "fact_id": "37d2e29d7bd1c775967e4bf54d52f13d"
       },
       {
-        "symbol": "ui.renderApprovalBanner",
-        "detail": "calls into ui.refreshJobs",
-        "fact_id": "61e40554c89f006058dbc6a4d7896b00"
+        "symbol": "arh-memory/src.MemoryEngine.score",
+        "detail": "calls into arh-memory/src.hash_embed",
+        "fact_id": "8c9a2a2c13c45b56795707bdbadf9870"
       },
       {
-        "symbol": "ui.renderJobDetail",
-        "detail": "calls into ui.refreshJobs",
-        "fact_id": "2644096ba2b98200017e0c21159ebfa9"
+        "symbol": "arh-memory/src.OllamaEmbedder.embed_batch",
+        "detail": "calls into arh-memory/src.hash_embed",
+        "fact_id": "321da4bc3a2835dc57176196f94ad8a9"
       },
       {
-        "symbol": "ui.send",
-        "detail": "calls into ui.refreshJobs",
-        "fact_id": "a23941211aeba4a40859806bd591edf5"
+        "symbol": "arh-memory/src.OllamaEmbedder.embed_tagged",
+        "detail": "calls into arh-memory/src.hash_embed",
+        "fact_id": "814eb9980b5e3083f341c38426f9cac3"
       },
       {
-        "symbol": "ui.switchView",
-        "detail": "calls into ui.refreshJobs",
-        "fact_id": "6c1fdfcdea2f656ecdea11a6cc28d903"
+        "symbol": "arh-memory/src.OpenAiEmbedder.embed_tagged",
+        "detail": "calls into arh-memory/src.hash_embed",
+        "fact_id": "83febd706a66071b7d98d2b6c00a5272"
       },
       {
-        "symbol": "ui",
-        "detail": "called by ui.refreshJobs",
-        "fact_id": "2e661746604e0300a67429efb9962f7d"
+        "symbol": "DIM",
+        "detail": "called by arh-memory/src.hash_embed"
       },
       {
-        "symbol": "ui.$",
-        "detail": "called by ui.refreshJobs",
-        "fact_id": "58cc53593e10e1c1bff78f28c0bed8d9"
+        "symbol": "Sha256",
+        "detail": "called by arh-memory/src.hash_embed"
       },
       {
-        "symbol": "ui.invoke",
-        "detail": "called by ui.refreshJobs"
+        "symbol": "arh-memory/src",
+        "detail": "called by arh-memory/src.hash_embed",
+        "fact_id": "98602f3c8b7b6a81c13e18d296a6c454"
       },
       {
-        "symbol": "ui.renderJobDetail",
-        "detail": "called by ui.refreshJobs",
-        "fact_id": "2644096ba2b98200017e0c21159ebfa9"
+        "symbol": "as_bytes",
+        "detail": "called by arh-memory/src.hash_embed"
       },
       {
-        "symbol": "ui.renderJobsList",
-        "detail": "called by ui.refreshJobs",
-        "fact_id": "a04ea4cd93165d5a9dda1755a3db9554"
+        "symbol": "finalize",
+        "detail": "called by arh-memory/src.hash_embed"
       }
     ],
     "suggested_actions": [
@@ -375,16 +793,249 @@
     ]
   },
   {
-    "title": "High cyclomatic complexity: ui-react/src.App (463)",
+    "title": "Call-graph hotspot: src-tauri/src.McpManager.reindex_gateway_tools (fan-in 3, fan-out 19)",
+    "source": "hotspots",
+    "description": "\"src-tauri/src.McpManager.reindex_gateway_tools\" is a pinch point: 3 symbols call into it and it calls out to 19 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
+    "confidence": 0.7,
+    "evidence": [
+      {
+        "file": "src-tauri/src/mcp_mgr.rs",
+        "symbol": "src-tauri/src.McpManager.reindex_gateway_tools",
+        "detail": "fan-in 3 × fan-out 19 = score 57",
+        "line": 198,
+        "fact_id": "ee191c1efda14157e1d922fc9dabe5a0"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager",
+        "detail": "calls into src-tauri/src.McpManager.reindex_gateway_tools",
+        "fact_id": "0de4fe5a657d503380820cdd8f0bee0d"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager.connect_all",
+        "detail": "calls into src-tauri/src.McpManager.reindex_gateway_tools",
+        "fact_id": "c1e3d4b8141c12feb1fef22435403802"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager.upsert_server",
+        "detail": "calls into src-tauri/src.McpManager.reindex_gateway_tools",
+        "fact_id": "6b0854ca1ed8eb7abb1147499dda962c"
+      },
+      {
+        "symbol": "AddOpts",
+        "detail": "called by src-tauri/src.McpManager.reindex_gateway_tools"
+      },
+      {
+        "symbol": "Default",
+        "detail": "called by src-tauri/src.McpManager.reindex_gateway_tools"
+      },
+      {
+        "symbol": "Kind",
+        "detail": "called by src-tauri/src.McpManager.reindex_gateway_tools"
+      },
+      {
+        "symbol": "None",
+        "detail": "called by src-tauri/src.McpManager.reindex_gateway_tools"
+      },
+      {
+        "symbol": "Shared",
+        "detail": "called by src-tauri/src.McpManager.reindex_gateway_tools"
+      }
+    ],
+    "suggested_actions": [
+      "Add focused tests around this chokepoint before refactoring",
+      "Consider decomposing it so call paths don't all funnel through one symbol",
+      "Verify it isn't doing orchestration that belongs in callers"
+    ]
+  },
+  {
+    "title": "Call-graph hotspot: src-tauri/src.McpManager.load_config (fan-in 6, fan-out 7)",
+    "source": "hotspots",
+    "description": "\"src-tauri/src.McpManager.load_config\" is a pinch point: 6 symbols call into it and it calls out to 7 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
+    "confidence": 0.7,
+    "evidence": [
+      {
+        "file": "src-tauri/src/mcp_mgr.rs",
+        "symbol": "src-tauri/src.McpManager.load_config",
+        "detail": "fan-in 6 × fan-out 7 = score 42",
+        "line": 48,
+        "fact_id": "afe0b0a87042eed3ae546cd28f3308d7"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager",
+        "detail": "calls into src-tauri/src.McpManager.load_config",
+        "fact_id": "0de4fe5a657d503380820cdd8f0bee0d"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager.connect_all",
+        "detail": "calls into src-tauri/src.McpManager.load_config",
+        "fact_id": "c1e3d4b8141c12feb1fef22435403802"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager.import_external",
+        "detail": "calls into src-tauri/src.McpManager.load_config",
+        "fact_id": "29d98f6178de95f51fac3a08d6fde1fd"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager.list",
+        "detail": "calls into src-tauri/src.McpManager.load_config",
+        "fact_id": "4ecdda1af8963256e82193d59bf4daa2"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager.remove_server",
+        "detail": "calls into src-tauri/src.McpManager.load_config",
+        "fact_id": "1f4dea84bc522ad45e4c94999a4feb2d"
+      },
+      {
+        "symbol": "and_then",
+        "detail": "called by src-tauri/src.McpManager.load_config"
+      },
+      {
+        "symbol": "from_str",
+        "detail": "called by src-tauri/src.McpManager.load_config"
+      },
+      {
+        "symbol": "ok",
+        "detail": "called by src-tauri/src.McpManager.load_config"
+      },
+      {
+        "symbol": "read_to_string",
+        "detail": "called by src-tauri/src.McpManager.load_config"
+      },
+      {
+        "symbol": "src-tauri/src",
+        "detail": "called by src-tauri/src.McpManager.load_config",
+        "fact_id": "fbdecfba2be298b48b136b07e6afc000"
+      }
+    ],
+    "suggested_actions": [
+      "Add focused tests around this chokepoint before refactoring",
+      "Consider decomposing it so call paths don't all funnel through one symbol",
+      "Verify it isn't doing orchestration that belongs in callers"
+    ]
+  },
+  {
+    "title": "Call-graph hotspot: ui-react/src.useActivepiecesEngine (fan-in 3, fan-out 14)",
+    "source": "hotspots",
+    "description": "\"ui-react/src.useActivepiecesEngine\" is a pinch point: 3 symbols call into it and it calls out to 14 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
+    "confidence": 0.7,
+    "evidence": [
+      {
+        "file": "ui-react/src/ActivepiecesPanel.tsx",
+        "symbol": "ui-react/src.useActivepiecesEngine",
+        "detail": "fan-in 3 × fan-out 14 = score 42",
+        "line": 238,
+        "fact_id": "dd87a2f24aec2bbd53e8bafe67908793"
+      },
+      {
+        "symbol": "ui-react/src.ConnectorsCatalogView",
+        "detail": "calls into ui-react/src.useActivepiecesEngine",
+        "fact_id": "e8f383ab1506af5bc20002895f57686f"
+      },
+      {
+        "symbol": "ui-react/src.LocalEngineAdvancedCard",
+        "detail": "calls into ui-react/src.useActivepiecesEngine",
+        "fact_id": "dced00978ccc765dcfdb74b3680390ad"
+      },
+      {
+        "symbol": "ui-react/src.PluginsBundlesView",
+        "detail": "calls into ui-react/src.useActivepiecesEngine",
+        "fact_id": "3fa688f13a309a9bf5d04ef4acf23693"
+      },
+      {
+        "symbol": "ui-react/src",
+        "detail": "called by ui-react/src.useActivepiecesEngine",
+        "fact_id": "f3e833fec9693b60c1d44ef0ad2704fd"
+      },
+      {
+        "symbol": "ui-react/src.Boolean",
+        "detail": "called by ui-react/src.useActivepiecesEngine"
+      },
+      {
+        "symbol": "ui-react/src.String",
+        "detail": "called by ui-react/src.useActivepiecesEngine"
+      },
+      {
+        "symbol": "ui-react/src.appendPluginLog",
+        "detail": "called by ui-react/src.useActivepiecesEngine",
+        "fact_id": "1dad2df8cc426fe4137d3175b2091e5f"
+      },
+      {
+        "symbol": "ui-react/src.onMcpUpdated",
+        "detail": "called by ui-react/src.useActivepiecesEngine"
+      }
+    ],
+    "suggested_actions": [
+      "Add focused tests around this chokepoint before refactoring",
+      "Consider decomposing it so call paths don't all funnel through one symbol",
+      "Verify it isn't doing orchestration that belongs in callers"
+    ]
+  },
+  {
+    "title": "Call-graph hotspot: src-tauri/src.core_load (fan-in 3, fan-out 13)",
+    "source": "hotspots",
+    "description": "\"src-tauri/src.core_load\" is a pinch point: 3 symbols call into it and it calls out to 13 others, so a large share of call chains pass through it (degree-centrality proxy for betweenness). Such chokepoints are high-risk to change and high-value to test.",
+    "confidence": 0.7,
+    "evidence": [
+      {
+        "file": "src-tauri/src/main.rs",
+        "symbol": "src-tauri/src.core_load",
+        "detail": "fan-in 3 × fan-out 13 = score 39",
+        "line": 92,
+        "fact_id": "14b28d4f3fd7f7585133b26126d2bc84"
+      },
+      {
+        "symbol": "src-tauri/src.core_files_get",
+        "detail": "calls into src-tauri/src.core_load",
+        "fact_id": "309bc563f424bc1edc0a514e7eccbe89"
+      },
+      {
+        "symbol": "src-tauri/src.core_prompt_block",
+        "detail": "calls into src-tauri/src.core_load",
+        "fact_id": "dc61b80773b3451e2da550b6a3b25c30"
+      },
+      {
+        "symbol": "src-tauri/src.main",
+        "detail": "calls into src-tauri/src.core_load",
+        "fact_id": "d9a2996a22fd569179c877d936651729"
+      },
+      {
+        "symbol": "CORE_FILES",
+        "detail": "called by src-tauri/src.core_load"
+      },
+      {
+        "symbol": "Err",
+        "detail": "called by src-tauri/src.core_load"
+      },
+      {
+        "symbol": "Ok",
+        "detail": "called by src-tauri/src.core_load"
+      },
+      {
+        "symbol": "collect",
+        "detail": "called by src-tauri/src.core_load"
+      },
+      {
+        "symbol": "create_dir_all",
+        "detail": "called by src-tauri/src.core_load"
+      }
+    ],
+    "suggested_actions": [
+      "Add focused tests around this chokepoint before refactoring",
+      "Consider decomposing it so call paths don't all funnel through one symbol",
+      "Verify it isn't doing orchestration that belongs in callers"
+    ]
+  },
+  {
+    "title": "High cyclomatic complexity: ui-react/src.App (1114)",
     "source": "complexity-outliers",
-    "description": "\"ui-react/src.App\" has a cyclomatic complexity of 463 — well above the repo average. Highly branched functions are hard to test fully and are frequent defect sites.",
+    "description": "\"ui-react/src.App\" has a cyclomatic complexity of 1114 — well above the repo average. Highly branched functions are hard to test fully and are frequent defect sites.",
     "confidence": 0.7,
     "evidence": [
       {
         "file": "ui-react/src/App.tsx",
         "symbol": "ui-react/src.App",
-        "detail": "cyclomatic complexity 463 at line 119",
-        "line": 119,
+        "detail": "cyclomatic complexity 1114 at line 152",
+        "line": 152,
         "fact_id": "4b04eb51800a9a6802c796a756ab1d43"
       }
     ],
@@ -392,6 +1043,69 @@
       "Extract guard clauses and nested branches into helper functions",
       "Replace deep conditionals with table/strategy dispatch where possible",
       "Add tests covering the distinct branches before refactoring"
+    ]
+  },
+  {
+    "title": "High cyclomatic complexity: ui-react/src.TasksPage (191)",
+    "source": "complexity-outliers",
+    "description": "\"ui-react/src.TasksPage\" has a cyclomatic complexity of 191 — well above the repo average. Highly branched functions are hard to test fully and are frequent defect sites.",
+    "confidence": 0.7,
+    "evidence": [
+      {
+        "file": "ui-react/src/TasksPage.tsx",
+        "symbol": "ui-react/src.TasksPage",
+        "detail": "cyclomatic complexity 191 at line 89",
+        "line": 89,
+        "fact_id": "dbae95e38bc84fb12af4e4635619358b"
+      }
+    ],
+    "suggested_actions": [
+      "Extract guard clauses and nested branches into helper functions",
+      "Replace deep conditionals with table/strategy dispatch where possible",
+      "Add tests covering the distinct branches before refactoring"
+    ]
+  },
+  {
+    "title": "High cyclomatic complexity: ui-react/src.SpaceView (132)",
+    "source": "complexity-outliers",
+    "description": "\"ui-react/src.SpaceView\" has a cyclomatic complexity of 132 — well above the repo average. Highly branched functions are hard to test fully and are frequent defect sites.",
+    "confidence": 0.7,
+    "evidence": [
+      {
+        "file": "ui-react/src/Spaces.tsx",
+        "symbol": "ui-react/src.SpaceView",
+        "detail": "cyclomatic complexity 132 at line 370",
+        "line": 370,
+        "fact_id": "4d19bae851959b150b3b1fcee3be90f9"
+      }
+    ],
+    "suggested_actions": [
+      "Extract guard clauses and nested branches into helper functions",
+      "Replace deep conditionals with table/strategy dispatch where possible",
+      "Add tests covering the distinct branches before refactoring"
+    ]
+  },
+  {
+    "title": "Dead code candidate: function arh-memory/src.similarity",
+    "source": "dead-code",
+    "description": "function \"arh-memory/src.similarity\" is unreferenced — nothing in the snapshot graph references it (high confidence). References are matched by short name and biased conservative, so verify against dynamic/reflective dispatch and consumers outside the snapshot before removing.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "arh-memory/src/lib.rs",
+        "symbol": "arh-memory/src.similarity",
+        "detail": "function · unreferenced · arh-memory/src/lib.rs:252",
+        "line": 252,
+        "fact_id": "e756d299ae18dc4d9e941d520b63c219"
+      },
+      {
+        "symbol": "arh-memory/src.similarity",
+        "detail": "exported — may be used outside this snapshot; verify before removal",
+        "fact_id": "e756d299ae18dc4d9e941d520b63c219"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm no dynamic/reflective or out-of-snapshot callers, then remove the symbol"
     ]
   },
   {
@@ -441,13 +1155,47 @@
     ]
   },
   {
-    "title": "Additional dead-code candidates: 30 more (see find_orphans)",
+    "title": "Additional dead-code candidates: 52 more (see find_orphans)",
     "source": "dead-code",
-    "description": "0 further high/medium-confidence orphan(s) were omitted from individual insights and 30 low-confidence orphan(s) (methods/types/consts/vars — usage not edge-tracked) were not surfaced individually. Use the find_orphans tool (output_mode=full) for the complete list.",
+    "description": "0 further high/medium-confidence orphan(s) were omitted from individual insights and 52 low-confidence orphan(s) (methods/types/consts/vars — usage not edge-tracked) were not surfaced individually. Use the find_orphans tool (output_mode=full) for the complete list.",
     "confidence": 0.4,
     "evidence": null,
     "suggested_actions": [
       "Run find_orphans with confidence=high and visibility=unexported for the safest cleanup set"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n³)): src-tauri/src.Spaces.prompt_context",
+    "source": "performance",
+    "description": "Calls src-tauri/src.list_folder, src-tauri/src.Spaces.list, read_to_string inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "src-tauri/src/spaces.rs",
+        "symbol": "src-tauri/src.Spaces.prompt_context",
+        "detail": "Calls src-tauri/src.list_folder, src-tauri/src.Spaces.list, read_to_string inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 542,
+        "fact_id": "5614fc85d8689b08fd8ae668e2e6c42f"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.prompt_context",
+        "detail": "call_in_loop=src-tauri/src.list_folder",
+        "fact_id": "5614fc85d8689b08fd8ae668e2e6c42f"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.prompt_context",
+        "detail": "call_in_loop=src-tauri/src.Spaces.list",
+        "fact_id": "5614fc85d8689b08fd8ae668e2e6c42f"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.prompt_context",
+        "detail": "call_in_loop=read_to_string",
+        "fact_id": "5614fc85d8689b08fd8ae668e2e6c42f"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
     ]
   },
   {
@@ -460,13 +1208,37 @@
         "file": "ui-react/src/App.tsx",
         "symbol": "ui-react/src.App",
         "detail": "Loops nest 3 deep, so the body runs about O(n³) in the loop bounds.",
-        "line": 119,
+        "line": 152,
         "fact_id": "4b04eb51800a9a6802c796a756ab1d43"
       },
       {
         "symbol": "ui-react/src.App",
-        "detail": "loop_depth=3, loop_count=113, cyclomatic=463",
+        "detail": "loop_depth=3, loop_count=207, cyclomatic=1114",
         "fact_id": "4b04eb51800a9a6802c796a756ab1d43"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n³)): ui-react/src.TasksPage",
+    "source": "performance",
+    "description": "Loops nest 3 deep, so the body runs about O(n³) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "ui-react/src/TasksPage.tsx",
+        "symbol": "ui-react/src.TasksPage",
+        "detail": "Loops nest 3 deep, so the body runs about O(n³) in the loop bounds.",
+        "line": 89,
+        "fact_id": "dbae95e38bc84fb12af4e4635619358b"
+      },
+      {
+        "symbol": "ui-react/src.TasksPage",
+        "detail": "loop_depth=3, loop_count=49, cyclomatic=191",
+        "fact_id": "dbae95e38bc84fb12af4e4635619358b"
       }
     ],
     "suggested_actions": [
@@ -484,7 +1256,7 @@
         "file": "src-tauri/src/main.rs",
         "symbol": "src-tauri/src.dream",
         "detail": "Calls search, update_fact, relate inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
-        "line": 437,
+        "line": 1305,
         "fact_id": "e9da7989bb229f02c8d38c2abed2a747"
       },
       {
@@ -509,6 +1281,434 @@
     ]
   },
   {
+    "title": "Performance risk (call-in-loop, O(n²)): src-tauri/src.scan_once",
+    "source": "performance",
+    "description": "Calls search, proactive_add inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "src-tauri/src/proactive.rs",
+        "symbol": "src-tauri/src.scan_once",
+        "detail": "Calls search, proactive_add inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 78,
+        "fact_id": "94407b96a8b76484d66dbfcaf92e2ea5"
+      },
+      {
+        "symbol": "src-tauri/src.scan_once",
+        "detail": "call_in_loop=search",
+        "fact_id": "94407b96a8b76484d66dbfcaf92e2ea5"
+      },
+      {
+        "symbol": "src-tauri/src.scan_once",
+        "detail": "call_in_loop=proactive_add",
+        "fact_id": "94407b96a8b76484d66dbfcaf92e2ea5"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n²)): src-tauri/src.try_create_space_tasks",
+    "source": "performance",
+    "description": "Calls node_save inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "src-tauri/src/main.rs",
+        "symbol": "src-tauri/src.try_create_space_tasks",
+        "detail": "Calls node_save inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 784,
+        "fact_id": "f0f23e1410e57e261a84b38c6a82b987"
+      },
+      {
+        "symbol": "src-tauri/src.try_create_space_tasks",
+        "detail": "call_in_loop=node_save",
+        "fact_id": "f0f23e1410e57e261a84b38c6a82b987"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n²)): ui-react/src.Providers",
+    "source": "performance",
+    "description": "Calls ui-react/src.status inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "ui-react/src/Providers.tsx",
+        "symbol": "ui-react/src.Providers",
+        "detail": "Calls ui-react/src.status inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 164,
+        "fact_id": "9bd9488696a342c0a283934311e37685"
+      },
+      {
+        "symbol": "ui-react/src.Providers",
+        "detail": "call_in_loop=ui-react/src.status",
+        "fact_id": "9bd9488696a342c0a283934311e37685"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (compounded, O(n³)): arh-sandbox/src.strip_ts_types",
+    "source": "performance",
+    "description": "Loops here call other looping functions; worst-case nesting compounds across the call graph to about O(n³). Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.55,
+    "evidence": [
+      {
+        "file": "arh-sandbox/src/lib.rs",
+        "symbol": "arh-sandbox/src.strip_ts_types",
+        "detail": "Loops here call other looping functions; worst-case nesting compounds across the call graph to about O(n³).",
+        "line": 52,
+        "fact_id": "fce1761dc5434a776694b4c3c0e1928d"
+      },
+      {
+        "symbol": "arh-sandbox/src.strip_ts_types",
+        "detail": "arh-sandbox/src.strip_inline_annotations (loop_depth=2)",
+        "fact_id": "fce1761dc5434a776694b4c3c0e1928d"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (compounded, O(n³)): src-tauri/src.Spaces.prompt_context",
+    "source": "performance",
+    "description": "Loops here call other looping functions; worst-case nesting compounds across the call graph to about O(n³). Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.55,
+    "evidence": [
+      {
+        "file": "src-tauri/src/spaces.rs",
+        "symbol": "src-tauri/src.Spaces.prompt_context",
+        "detail": "Loops here call other looping functions; worst-case nesting compounds across the call graph to about O(n³).",
+        "line": 542,
+        "fact_id": "5614fc85d8689b08fd8ae668e2e6c42f"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.prompt_context",
+        "detail": "src-tauri/src.list_folder (loop_depth=2)",
+        "fact_id": "5614fc85d8689b08fd8ae668e2e6c42f"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.prompt_context",
+        "detail": "src-tauri/src.take (loop_depth=1)",
+        "fact_id": "5614fc85d8689b08fd8ae668e2e6c42f"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (compounded, O(n³)): src-tauri/src.expr",
+    "source": "performance",
+    "description": "Loops here call other looping functions; worst-case nesting compounds across the call graph to about O(n³). Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.55,
+    "evidence": [
+      {
+        "file": "src-tauri/src/reasoning.rs",
+        "symbol": "src-tauri/src.expr",
+        "detail": "Loops here call other looping functions; worst-case nesting compounds across the call graph to about O(n³).",
+        "line": 463,
+        "fact_id": "f33b2656eec6c796a20462130d69f944"
+      },
+      {
+        "symbol": "src-tauri/src.expr",
+        "detail": "src-tauri/src.term (loop_depth=1)",
+        "fact_id": "f33b2656eec6c796a20462130d69f944"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (compounded, O(n³)): ui-react/src.ModelMenu",
+    "source": "performance",
+    "description": "Loops here call other looping functions; worst-case nesting compounds across the call graph to about O(n³). Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.55,
+    "evidence": [
+      {
+        "file": "ui-react/src/Providers.tsx",
+        "symbol": "ui-react/src.ModelMenu",
+        "detail": "Loops here call other looping functions; worst-case nesting compounds across the call graph to about O(n³).",
+        "line": 202,
+        "fact_id": "1ae3adaa78c2f78531cf31b9849e7e7b"
+      },
+      {
+        "symbol": "ui-react/src.ModelMenu",
+        "detail": "ui-react/src.providerLabel (loop_depth=1)",
+        "fact_id": "1ae3adaa78c2f78531cf31b9849e7e7b"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n)): arh-memory/src.Embedder.embed_batch",
+    "source": "performance",
+    "description": "Calls arh-memory/src.Embedder.embed_tagged inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "arh-memory/src/lib.rs",
+        "symbol": "arh-memory/src.Embedder.embed_batch",
+        "detail": "Calls arh-memory/src.Embedder.embed_tagged inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 96,
+        "fact_id": "d1a2122be7ffedf62dcc75ea2f81ccba"
+      },
+      {
+        "symbol": "arh-memory/src.Embedder.embed_batch",
+        "detail": "call_in_loop=arh-memory/src.Embedder.embed_tagged",
+        "fact_id": "d1a2122be7ffedf62dcc75ea2f81ccba"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n)): osar-eval/reasoning_eval.has",
+    "source": "performance",
+    "description": "Calls re.search inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "osar-eval/reasoning_eval.py",
+        "symbol": "osar-eval/reasoning_eval.has",
+        "detail": "Calls re.search inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 16,
+        "fact_id": "d6e8714063bcc8ec7abde7f306ef49aa"
+      },
+      {
+        "symbol": "osar-eval/reasoning_eval.has",
+        "detail": "call_in_loop=re.search",
+        "fact_id": "d6e8714063bcc8ec7abde7f306ef49aa"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n)): osar-eval/reasoning_eval.none_of",
+    "source": "performance",
+    "description": "Calls re.search inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "osar-eval/reasoning_eval.py",
+        "symbol": "osar-eval/reasoning_eval.none_of",
+        "detail": "Calls re.search inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 18,
+        "fact_id": "3aa6cd197580e2c2b6bfd65f22b712a3"
+      },
+      {
+        "symbol": "osar-eval/reasoning_eval.none_of",
+        "detail": "call_in_loop=re.search",
+        "fact_id": "3aa6cd197580e2c2b6bfd65f22b712a3"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n)): osar-eval/reasoning_eval_baseline_runner.has",
+    "source": "performance",
+    "description": "Calls re.search inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "osar-eval/reasoning_eval_baseline_runner.py",
+        "symbol": "osar-eval/reasoning_eval_baseline_runner.has",
+        "detail": "Calls re.search inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 16,
+        "fact_id": "ca725362eb94bf104153981edeb3e970"
+      },
+      {
+        "symbol": "osar-eval/reasoning_eval_baseline_runner.has",
+        "detail": "call_in_loop=re.search",
+        "fact_id": "ca725362eb94bf104153981edeb3e970"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n)): osar-eval/reasoning_eval_baseline_runner.none_of",
+    "source": "performance",
+    "description": "Calls re.search inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "osar-eval/reasoning_eval_baseline_runner.py",
+        "symbol": "osar-eval/reasoning_eval_baseline_runner.none_of",
+        "detail": "Calls re.search inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 18,
+        "fact_id": "46fe4632e4cfcc42ba19c9b22b11a1c1"
+      },
+      {
+        "symbol": "osar-eval/reasoning_eval_baseline_runner.none_of",
+        "detail": "call_in_loop=re.search",
+        "fact_id": "46fe4632e4cfcc42ba19c9b22b11a1c1"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n)): src-tauri/src.core_files_get",
+    "source": "performance",
+    "description": "Calls src-tauri/src.core_load inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "src-tauri/src/main.rs",
+        "symbol": "src-tauri/src.core_files_get",
+        "detail": "Calls src-tauri/src.core_load inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 167,
+        "fact_id": "309bc563f424bc1edc0a514e7eccbe89"
+      },
+      {
+        "symbol": "src-tauri/src.core_files_get",
+        "detail": "call_in_loop=src-tauri/src.core_load",
+        "fact_id": "309bc563f424bc1edc0a514e7eccbe89"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n)): src-tauri/src.core_prompt_block",
+    "source": "performance",
+    "description": "Calls src-tauri/src.core_load inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "src-tauri/src/main.rs",
+        "symbol": "src-tauri/src.core_prompt_block",
+        "detail": "Calls src-tauri/src.core_load inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 125,
+        "fact_id": "dc61b80773b3451e2da550b6a3b25c30"
+      },
+      {
+        "symbol": "src-tauri/src.core_prompt_block",
+        "detail": "call_in_loop=src-tauri/src.core_load",
+        "fact_id": "dc61b80773b3451e2da550b6a3b25c30"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n)): src-tauri/src.reflect",
+    "source": "performance",
+    "description": "Calls search, reinforce inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "src-tauri/src/scheduler.rs",
+        "symbol": "src-tauri/src.reflect",
+        "detail": "Calls search, reinforce inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 132,
+        "fact_id": "6a649fab25b2e23f5ef414c905f7d8ab"
+      },
+      {
+        "symbol": "src-tauri/src.reflect",
+        "detail": "call_in_loop=search",
+        "fact_id": "6a649fab25b2e23f5ef414c905f7d8ab"
+      },
+      {
+        "symbol": "src-tauri/src.reflect",
+        "detail": "call_in_loop=reinforce",
+        "fact_id": "6a649fab25b2e23f5ef414c905f7d8ab"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (call-in-loop, O(n)): src-tauri/src.tick",
+    "source": "performance",
+    "description": "Calls schedule_set_next, schedule_mark inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "file": "src-tauri/src/scheduler.rs",
+        "symbol": "src-tauri/src.tick",
+        "detail": "Calls schedule_set_next, schedule_mark inside a loop — a likely N+1 / per-iteration I/O pattern; batch or hoist out of the loop.",
+        "line": 77,
+        "fact_id": "4a8e36903a201540e67bd00e3cc20a70"
+      },
+      {
+        "symbol": "src-tauri/src.tick",
+        "detail": "call_in_loop=schedule_set_next",
+        "fact_id": "4a8e36903a201540e67bd00e3cc20a70"
+      },
+      {
+        "symbol": "src-tauri/src.tick",
+        "detail": "call_in_loop=schedule_mark",
+        "fact_id": "4a8e36903a201540e67bd00e3cc20a70"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (compounded, O(n³+)): src-tauri/src.arithmetic_issues",
+    "source": "performance",
+    "description": "Loops here call other looping functions; worst-case nesting compounds across the call graph to O(n³+) — a deep structural estimate, verify before acting. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.5,
+    "evidence": [
+      {
+        "file": "src-tauri/src/reasoning.rs",
+        "symbol": "src-tauri/src.arithmetic_issues",
+        "detail": "Loops here call other looping functions; worst-case nesting compounds across the call graph to O(n³+) — a deep structural estimate, verify before acting.",
+        "line": 423,
+        "fact_id": "c01233d4612ac9657db57c3d449d8dd6"
+      },
+      {
+        "symbol": "src-tauri/src.arithmetic_issues",
+        "detail": "src-tauri/src.expr (loop_depth=1)",
+        "fact_id": "c01233d4612ac9657db57c3d449d8dd6"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
     "title": "Performance risk (compounded, O(n³+)): ui-react/src.App",
     "source": "performance",
     "description": "Loops here call other looping functions; worst-case nesting compounds across the call graph to O(n³+) — a deep structural estimate, verify before acting. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
@@ -518,13 +1718,42 @@
         "file": "ui-react/src/App.tsx",
         "symbol": "ui-react/src.App",
         "detail": "Loops here call other looping functions; worst-case nesting compounds across the call graph to O(n³+) — a deep structural estimate, verify before acting.",
-        "line": 119,
+        "line": 152,
         "fact_id": "4b04eb51800a9a6802c796a756ab1d43"
       },
       {
         "symbol": "ui-react/src.App",
         "detail": "ui-react/src.md (loop_depth=1)",
         "fact_id": "4b04eb51800a9a6802c796a756ab1d43"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (compounded, O(n³+)): ui-react/src.TasksPage",
+    "source": "performance",
+    "description": "Loops here call other looping functions; worst-case nesting compounds across the call graph to O(n³+) — a deep structural estimate, verify before acting. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.5,
+    "evidence": [
+      {
+        "file": "ui-react/src/TasksPage.tsx",
+        "symbol": "ui-react/src.TasksPage",
+        "detail": "Loops here call other looping functions; worst-case nesting compounds across the call graph to O(n³+) — a deep structural estimate, verify before acting.",
+        "line": 89,
+        "fact_id": "dbae95e38bc84fb12af4e4635619358b"
+      },
+      {
+        "symbol": "ui-react/src.TasksPage",
+        "detail": "ui-react/src.statusMeta (loop_depth=1)",
+        "fact_id": "dbae95e38bc84fb12af4e4635619358b"
+      },
+      {
+        "symbol": "ui-react/src.TasksPage",
+        "detail": "ui-react/src.prioMeta (loop_depth=1)",
+        "fact_id": "dbae95e38bc84fb12af4e4635619358b"
       }
     ],
     "suggested_actions": [
@@ -542,13 +1771,37 @@
         "file": "arh-memory/src/lib.rs",
         "symbol": "arh-memory/src.MemoryEngine.search",
         "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
-        "line": 231,
+        "line": 414,
         "fact_id": "0d749e18663d9e94023cfc84cb44f2e7"
       },
       {
         "symbol": "arh-memory/src.MemoryEngine.search",
-        "detail": "loop_depth=2, loop_count=3, cyclomatic=22",
+        "detail": "loop_depth=2, loop_count=3, cyclomatic=23",
         "fact_id": "0d749e18663d9e94023cfc84cb44f2e7"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): arh-sandbox/src.strip_ts_types",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "arh-sandbox/src/lib.rs",
+        "symbol": "arh-sandbox/src.strip_ts_types",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 52,
+        "fact_id": "fce1761dc5434a776694b4c3c0e1928d"
+      },
+      {
+        "symbol": "arh-sandbox/src.strip_ts_types",
+        "detail": "loop_depth=2, loop_count=3, cyclomatic=15",
+        "fact_id": "fce1761dc5434a776694b4c3c0e1928d"
       }
     ],
     "suggested_actions": [
@@ -605,6 +1858,126 @@
     ]
   },
   {
+    "title": "Performance risk (nested-loop, O(n²)): osar-eval/reasoning_eval.main",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "osar-eval/reasoning_eval.py",
+        "symbol": "osar-eval/reasoning_eval.main",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 99,
+        "fact_id": "0436d3b7a7eecb21ace6d9ecf405bcd6"
+      },
+      {
+        "symbol": "osar-eval/reasoning_eval.main",
+        "detail": "loop_depth=2, loop_count=10, cyclomatic=19",
+        "fact_id": "0436d3b7a7eecb21ace6d9ecf405bcd6"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): osar-eval/reasoning_eval_baseline_runner.main",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "osar-eval/reasoning_eval_baseline_runner.py",
+        "symbol": "osar-eval/reasoning_eval_baseline_runner.main",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 99,
+        "fact_id": "5fac3bfd03fdfffe0a0add13608e2e96"
+      },
+      {
+        "symbol": "osar-eval/reasoning_eval_baseline_runner.main",
+        "detail": "loop_depth=2, loop_count=10, cyclomatic=19",
+        "fact_id": "5fac3bfd03fdfffe0a0add13608e2e96"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): src-tauri/src.McpManager.import_external",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "src-tauri/src/mcp_mgr.rs",
+        "symbol": "src-tauri/src.McpManager.import_external",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 245,
+        "fact_id": "29d98f6178de95f51fac3a08d6fde1fd"
+      },
+      {
+        "symbol": "src-tauri/src.McpManager.import_external",
+        "detail": "loop_depth=2, loop_count=2, cyclomatic=10",
+        "fact_id": "29d98f6178de95f51fac3a08d6fde1fd"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): src-tauri/src.Spaces.recent_user_prompts",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "src-tauri/src/spaces.rs",
+        "symbol": "src-tauri/src.Spaces.recent_user_prompts",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 189,
+        "fact_id": "fd9fcc0e3d77e55d356cd3df70dc2c72"
+      },
+      {
+        "symbol": "src-tauri/src.Spaces.recent_user_prompts",
+        "detail": "loop_depth=2, loop_count=2, cyclomatic=10",
+        "fact_id": "fd9fcc0e3d77e55d356cd3df70dc2c72"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): src-tauri/src.arithmetic_issues",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "src-tauri/src/reasoning.rs",
+        "symbol": "src-tauri/src.arithmetic_issues",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 423,
+        "fact_id": "c01233d4612ac9657db57c3d449d8dd6"
+      },
+      {
+        "symbol": "src-tauri/src.arithmetic_issues",
+        "detail": "loop_depth=2, loop_count=2, cyclomatic=6",
+        "fact_id": "c01233d4612ac9657db57c3d449d8dd6"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
     "title": "Performance risk (nested-loop, O(n²)): src-tauri/src.dream",
     "source": "performance",
     "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
@@ -614,7 +1987,7 @@
         "file": "src-tauri/src/main.rs",
         "symbol": "src-tauri/src.dream",
         "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
-        "line": 437,
+        "line": 1305,
         "fact_id": "e9da7989bb229f02c8d38c2abed2a747"
       },
       {
@@ -629,22 +2002,142 @@
     ]
   },
   {
-    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.Checklist",
+    "title": "Performance risk (nested-loop, O(n²)): src-tauri/src.list_folder",
     "source": "performance",
     "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
     "confidence": 0.8,
     "evidence": [
       {
-        "file": "ui-react/src/RightPanel.tsx",
-        "symbol": "ui-react/src.Checklist",
+        "file": "src-tauri/src/spaces.rs",
+        "symbol": "src-tauri/src.list_folder",
         "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
-        "line": 240,
-        "fact_id": "566fd7f9b935e0aa6ffe35c51d31d741"
+        "line": 603,
+        "fact_id": "2f3e3bb2019d72df7820239649471a2f"
       },
       {
-        "symbol": "ui-react/src.Checklist",
-        "detail": "loop_depth=2, loop_count=2, cyclomatic=15",
-        "fact_id": "566fd7f9b935e0aa6ffe35c51d31d741"
+        "symbol": "src-tauri/src.list_folder",
+        "detail": "loop_depth=2, loop_count=2, cyclomatic=9",
+        "fact_id": "2f3e3bb2019d72df7820239649471a2f"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): src-tauri/src.local_find_files",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "src-tauri/src/main.rs",
+        "symbol": "src-tauri/src.local_find_files",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 2112,
+        "fact_id": "ca290b9498cd0f72554bd05f1d44df13"
+      },
+      {
+        "symbol": "src-tauri/src.local_find_files",
+        "detail": "loop_depth=2, loop_count=2, cyclomatic=14",
+        "fact_id": "ca290b9498cd0f72554bd05f1d44df13"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): src-tauri/src.main",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "src-tauri/src/main.rs",
+        "symbol": "src-tauri/src.main",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 1557,
+        "fact_id": "d9a2996a22fd569179c877d936651729"
+      },
+      {
+        "symbol": "src-tauri/src.main",
+        "detail": "loop_depth=2, loop_count=4, cyclomatic=66",
+        "fact_id": "d9a2996a22fd569179c877d936651729"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): src-tauri/src.try_create_space_tasks",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "src-tauri/src/main.rs",
+        "symbol": "src-tauri/src.try_create_space_tasks",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 784,
+        "fact_id": "f0f23e1410e57e261a84b38c6a82b987"
+      },
+      {
+        "symbol": "src-tauri/src.try_create_space_tasks",
+        "detail": "loop_depth=2, loop_count=6, cyclomatic=35",
+        "fact_id": "f0f23e1410e57e261a84b38c6a82b987"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.ComposerPalette",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "ui-react/src/ComposerAssist.tsx",
+        "symbol": "ui-react/src.ComposerPalette",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 210,
+        "fact_id": "17baf0134783eddebc014184cec79000"
+      },
+      {
+        "symbol": "ui-react/src.ComposerPalette",
+        "detail": "loop_depth=2, loop_count=11, cyclomatic=74",
+        "fact_id": "17baf0134783eddebc014184cec79000"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.ConnectorsCatalogView",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "ui-react/src/ActivepiecesPanel.tsx",
+        "symbol": "ui-react/src.ConnectorsCatalogView",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 538,
+        "fact_id": "e8f383ab1506af5bc20002895f57686f"
+      },
+      {
+        "symbol": "ui-react/src.ConnectorsCatalogView",
+        "detail": "loop_depth=2, loop_count=8, cyclomatic=37",
+        "fact_id": "e8f383ab1506af5bc20002895f57686f"
       }
     ],
     "suggested_actions": [
@@ -701,22 +2194,70 @@
     ]
   },
   {
-    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.OutputsSection",
+    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.ModelMenu",
     "source": "performance",
     "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
     "confidence": 0.8,
     "evidence": [
       {
-        "file": "ui-react/src/RightPanel.tsx",
-        "symbol": "ui-react/src.OutputsSection",
+        "file": "ui-react/src/Providers.tsx",
+        "symbol": "ui-react/src.ModelMenu",
         "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
-        "line": 289,
-        "fact_id": "ba29ad26c3e23869e65217a91bc69c62"
+        "line": 202,
+        "fact_id": "1ae3adaa78c2f78531cf31b9849e7e7b"
       },
       {
-        "symbol": "ui-react/src.OutputsSection",
-        "detail": "loop_depth=2, loop_count=5, cyclomatic=11",
-        "fact_id": "ba29ad26c3e23869e65217a91bc69c62"
+        "symbol": "ui-react/src.ModelMenu",
+        "detail": "loop_depth=2, loop_count=4, cyclomatic=25",
+        "fact_id": "1ae3adaa78c2f78531cf31b9849e7e7b"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.PluginsBundlesView",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "ui-react/src/ActivepiecesPanel.tsx",
+        "symbol": "ui-react/src.PluginsBundlesView",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 337,
+        "fact_id": "3fa688f13a309a9bf5d04ef4acf23693"
+      },
+      {
+        "symbol": "ui-react/src.PluginsBundlesView",
+        "detail": "loop_depth=2, loop_count=9, cyclomatic=32",
+        "fact_id": "3fa688f13a309a9bf5d04ef4acf23693"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.SheetEditor",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "ui-react/src/Spaces.tsx",
+        "symbol": "ui-react/src.SheetEditor",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 152,
+        "fact_id": "8cf02bcdb6496f74f08f68f783ac13bd"
+      },
+      {
+        "symbol": "ui-react/src.SheetEditor",
+        "detail": "loop_depth=2, loop_count=5, cyclomatic=10",
+        "fact_id": "8cf02bcdb6496f74f08f68f783ac13bd"
       }
     ],
     "suggested_actions": [
@@ -734,13 +2275,109 @@
         "file": "ui-react/src/RightPanel.tsx",
         "symbol": "ui-react/src.SheetTable",
         "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
-        "line": 110,
+        "line": 323,
         "fact_id": "7e9ef34d9f1482670fed07610bccd82f"
       },
       {
         "symbol": "ui-react/src.SheetTable",
         "detail": "loop_depth=2, loop_count=3, cyclomatic=6",
         "fact_id": "7e9ef34d9f1482670fed07610bccd82f"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.SpaceView",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "ui-react/src/Spaces.tsx",
+        "symbol": "ui-react/src.SpaceView",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 370,
+        "fact_id": "4d19bae851959b150b3b1fcee3be90f9"
+      },
+      {
+        "symbol": "ui-react/src.SpaceView",
+        "detail": "loop_depth=2, loop_count=27, cyclomatic=132",
+        "fact_id": "4d19bae851959b150b3b1fcee3be90f9"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.csvOut",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "ui-react/src/Spaces.tsx",
+        "symbol": "ui-react/src.csvOut",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 150,
+        "fact_id": "83fee0bebf60ca3e5e2a195b43131f6a"
+      },
+      {
+        "symbol": "ui-react/src.csvOut",
+        "detail": "loop_depth=2, loop_count=2, cyclomatic=4",
+        "fact_id": "83fee0bebf60ca3e5e2a195b43131f6a"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.resolveMentionsPayload",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "ui-react/src/ComposerAssist.tsx",
+        "symbol": "ui-react/src.resolveMentionsPayload",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 137,
+        "fact_id": "71d4bdf7f7f078c100e1ee37489db06b"
+      },
+      {
+        "symbol": "ui-react/src.resolveMentionsPayload",
+        "detail": "loop_depth=2, loop_count=5, cyclomatic=26",
+        "fact_id": "71d4bdf7f7f078c100e1ee37489db06b"
+      }
+    ],
+    "suggested_actions": [
+      "Confirm the hot path with a profiler or benchmark before optimizing",
+      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+    ]
+  },
+  {
+    "title": "Performance risk (nested-loop, O(n²)): ui-react/src.useEntityLogs",
+    "source": "performance",
+    "description": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "confidence": 0.8,
+    "evidence": [
+      {
+        "file": "ui-react/src/ActivepiecesPanel.tsx",
+        "symbol": "ui-react/src.useEntityLogs",
+        "detail": "Loops nest 2 deep, so the body runs about O(n²) in the loop bounds.",
+        "line": 75,
+        "fact_id": "654c2982af805b2feda61b618f4c5d9a"
+      },
+      {
+        "symbol": "ui-react/src.useEntityLogs",
+        "detail": "loop_depth=2, loop_count=8, cyclomatic=29",
+        "fact_id": "654c2982af805b2feda61b618f4c5d9a"
       }
     ],
     "suggested_actions": [
@@ -773,64 +2410,13 @@
     ]
   },
   {
-    "title": "Performance risk (recursion, O(?) — recursive (with loop)): ui.renderChatList",
+    "title": "Additional performance risks: 19 more (see analyze_performance)",
     "source": "performance",
-    "description": "Recurses and loops in the same body — confirm each level consumes a disjoint subset of the input (a tree / divide-and-conquer traversal) rather than re-scanning the whole input; verify a base case and stack-depth limits. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
+    "description": "19 further findings at medium severity or above are not listed individually. They are ranked below those above, not dismissed: call analyze_performance for the full set, with min_severity and package/repo filters.",
     "confidence": 0.5,
-    "evidence": [
-      {
-        "file": "ui/app.js",
-        "symbol": "ui.renderChatList",
-        "detail": "Recurses and loops in the same body — confirm each level consumes a disjoint subset of the input (a tree / divide-and-conquer traversal) rather than re-scanning the whole input; verify a base case and stack-depth limits.",
-        "line": 60,
-        "fact_id": "8050e7030065af31e1352c7468da3ae5"
-      }
-    ],
+    "evidence": null,
     "suggested_actions": [
-      "Confirm the hot path with a profiler or benchmark before optimizing",
-      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
-    ]
-  },
-  {
-    "title": "Performance risk (recursion, O(?) — recursive (with loop)): ui.renderJobsList",
-    "source": "performance",
-    "description": "Recurses and loops in the same body — confirm each level consumes a disjoint subset of the input (a tree / divide-and-conquer traversal) rather than re-scanning the whole input; verify a base case and stack-depth limits. Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
-    "confidence": 0.5,
-    "evidence": [
-      {
-        "file": "ui/app.js",
-        "symbol": "ui.renderJobsList",
-        "detail": "Recurses and loops in the same body — confirm each level consumes a disjoint subset of the input (a tree / divide-and-conquer traversal) rather than re-scanning the whole input; verify a base case and stack-depth limits.",
-        "line": 225,
-        "fact_id": "a04ea4cd93165d5a9dda1755a3db9554"
-      }
-    ],
-    "suggested_actions": [
-      "Confirm the hot path with a profiler or benchmark before optimizing",
-      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
-    ]
-  },
-  {
-    "title": "Performance risk (compounded, O(n²)): ui-react/src.Chat",
-    "source": "performance",
-    "description": "Loops here call other looping functions; worst-case nesting compounds across the call graph to about O(n²). Big-O is a deterministic estimate of structural worst case from parser facts, not a proof — treat as a lead to verify.",
-    "confidence": 0.55,
-    "evidence": [
-      {
-        "file": "ui-react/src/Chat.tsx",
-        "symbol": "ui-react/src.Chat",
-        "detail": "Loops here call other looping functions; worst-case nesting compounds across the call graph to about O(n²).",
-        "line": 20,
-        "fact_id": "acf861532e5dd8fdf0217ef99b808ce6"
-      },
-      {
-        "symbol": "ui-react/src.Chat",
-        "detail": "ui-react/src.md (loop_depth=1)"
-      }
-    ],
-    "suggested_actions": [
-      "Confirm the hot path with a profiler or benchmark before optimizing",
-      "Batch or hoist per-iteration I/O out of loops; add memoization or an iterative rewrite for recursion"
+      "Call analyze_performance with min_severity=high to see the worst of the remainder"
     ]
   }
 ]

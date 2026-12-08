@@ -302,16 +302,6 @@ export default function App() {
   React.useEffect(() => { autoResizeTextarea(homeInputRef.current, 240); }, [promptInput]);
 
   // Artifacts View states
-  const [artifactsList, setArtifactsList] = useState([
-    { id: 'art-1', title: 'Untitled', category: 'Docs', owner: 'Yours', updated: '11h ago', timestamp: 11, previewStyle: 'doc-blank', summary: 'Draft workspace document ready for structured AI notes and specifications.' },
-    { id: 'art-2', title: 'Musaid Brand & UI Tokens', category: 'Design System', owner: 'Yours', updated: '12h ago', timestamp: 12, previewStyle: 'wokspace-brand', summary: 'Brand identity blocks, color tokens, and layout grid system for Musaid AI.' },
-    { id: 'art-3', title: 'OneSpace — Macro Reverse-Engineering Blueprint', category: 'Docs', owner: 'Yours', updated: '14h ago', timestamp: 14, previewStyle: 'onespace-doc', summary: 'Recreate Macro’s product model and patterns as OneSpace without forking legacy code.' },
-    { id: 'art-4', title: 'OneSpace — Reimagined UI (ClickUp-style)', category: 'Design', owner: 'Shared with you', updated: '14h ago', timestamp: 15, previewStyle: 'clickup-ui', summary: 'Multi-pane productivity suite wireframe with sidebar spaces, browser copilot, and kanban boards.' },
-    { id: 'art-5', title: 'Untitled', category: 'Sheets', owner: 'Yours', updated: 'Nov 27', timestamp: 48, previewStyle: 'sheet-grid', summary: 'Structured relational table template with automated status formulas and KPI rollups.' },
-    { id: 'art-6', title: 'Musaid Product Site Review', category: 'Slides', owner: 'Shared with you', updated: 'Nov 27', timestamp: 50, previewStyle: 'site-review', summary: 'Landing page messaging audit: "A chatbot answers. Musaid delivers." hero section review.' },
-    { id: 'art-7', title: 'Dubai Hiring Trends 2026', category: 'Data', owner: 'Yours', updated: 'Nov 25', timestamp: 96, previewStyle: 'onespace-doc', summary: 'Comprehensive breakdown of UAE tech & AI salaries across Keeta, Talabat, and Careem.' },
-    { id: 'art-8', title: 'Agentic Harness Architecture', category: 'Whiteboard', owner: 'Shared with you', updated: 'Nov 24', timestamp: 120, previewStyle: 'clickup-ui', summary: 'Visual system diagram connecting OTel telemetry, MEMORY.md, and Composio tool execution.' },
-  ]);
   const [artifactPrompt, setArtifactPrompt] = useState('');
   const [selectedArtifact, setSelectedArtifact] = useState(null);
   const [artifactOwnerTab, setArtifactOwnerTab] = useState('All');
@@ -778,6 +768,10 @@ export default function App() {
   // Real backend data for the right panel / session context
   const [realJobs, setRealJobs] = useState([]);
   const [realArtifacts, setRealArtifacts] = useState([]);
+  const jobFilesCache = React.useRef(new Map());
+  const reloadBackendRef = React.useRef(() => {});
+  // A job's files changed (rename/delete): drop its cached listing and refresh now.
+  const artifactsChanged = (jobId) => { const c = jobFilesCache.current.get(jobId); if (c) c.dirty = true; reloadBackendRef.current(); };
   const [realMemStats, setRealMemStats] = useState(null);
   const [realUsage, setRealUsage] = useState([]);
   const [realTools, setRealTools] = useState([]);
@@ -987,15 +981,23 @@ export default function App() {
       api.usage('provider', 30).then((v) => setRealUsage(v.rows || [])).catch(() => {});
       api.memProfile().then((v) => setRealMemStats(v.stats)).catch(() => {});
       api.tools().then(setRealTools).catch(() => {});
-      api.jobs().then(async (js) => {
-        const arts = [];
-        for (const j of js.slice(0, 12)) {
+      // All jobs' output files. Finished jobs are cached so each refresh only re-reads new or active jobs.
+      api.jobs(undefined, 1000).then(async (js) => {
+        const cache = jobFilesCache.current;
+        const live = new Set(js.map((j) => j.id));
+        for (const id of [...cache.keys()]) if (!live.has(id)) cache.delete(id);
+        await Promise.all(js.map(async (j) => {
+          const c = cache.get(j.id);
+          if (c && c.status === j.status && !c.dirty) return;
           const v = await api.jobView(j.id).catch(() => null);
-          if (v && v.files) for (const f of v.files) arts.push({ job: j.id, title: j.title || j.request, file: f, at: j.created_at });
-        }
+          if (v) cache.set(j.id, { status: j.status, files: v.files || [] });
+        }));
+        const arts = [];
+        for (const j of js) for (const f of cache.get(j.id)?.files || []) arts.push({ job: j.id, title: j.title || j.request, file: f, at: j.created_at });
         setRealArtifacts(arts);
       }).catch(() => {});
     };
+    reloadBackendRef.current = load;
     load();
     const t = setInterval(load, 15000);
     let soon = null;
@@ -3058,11 +3060,11 @@ export default function App() {
               const nn = (artRename?.value || '').trim();
               setArtRename(null);
               if (!nn || nn === a.name) return;
-              try { await api.artifactRename(a.job, a.file, nn); } catch (err) { alert(String(err)); }
+              try { await api.artifactRename(a.job, a.file, nn); } catch (err) { alert(String(err)); } artifactsChanged(a.job);
             };
             const doDelete = async (a) => {
               if (!confirm(`Delete ${a.name}? This removes the file.`)) return;
-              try { await api.artifactDelete(a.job, a.file); } catch (err) { alert(String(err)); }
+              try { await api.artifactDelete(a.job, a.file); } catch (err) { alert(String(err)); } artifactsChanged(a.job);
             };
             const tiles = [['Docs', FileText], ['Slides', Presentation], ['Sheets', Table], ['Design', Palette], ['Data', BarChart3]];
             return (

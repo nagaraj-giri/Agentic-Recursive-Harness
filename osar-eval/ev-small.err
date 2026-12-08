@@ -1,0 +1,9 @@
+Traceback (most recent call last):
+  File "C:\Users\nagaraj\Desktop\app\arh\osar-eval\reasoning_eval.py", line 138, in <module>
+    main()
+    ~~~~^^
+  File "C:\Users\nagaraj\Desktop\app\arh\osar-eval\reasoning_eval.py", line 118, in main
+    print(f"{'PASS' if ok else 'FAIL'} [{cfg:6}] {st:7} {qid:11} {ms/1000:5.1f}s  {text[:90]!r}", flush=True)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "encodings\cp1252.py", line 19, in encode
+UnicodeEncodeError: 'charmap' codec can't encode character '\U0001f608' in position 74: character maps to <undefined>

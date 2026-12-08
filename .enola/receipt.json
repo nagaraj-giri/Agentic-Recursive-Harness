@@ -1,11 +1,16 @@
 {
-  "snapshot_id": "sha256:889b0d92843580d630f0c217ca72b9c15f2498fe93a07f00bc0ce4eba654e239",
+  "snapshot_id": "sha256:4854e7bdf9b74356a5751f0cb4d930940dc0c75074f2b50491f02b02fe402f73",
   "format_version": 1,
   "enola_version": "0.4.21",
   "extractor_version": "v270",
-  "generated_at": "2026-12-01T11:34:43Z",
-  "duration": "1.032334s",
+  "generated_at": "2026-12-06T20:52:23Z",
+  "duration": "3.015091s",
   "repo_path": "C:\\Users\\nagaraj\\Desktop\\app\\arh",
+  "git": {
+    "ref": "main",
+    "commit": "143e481f8ddb81297978dc4e89fe00562ff42c92",
+    "dirty": true
+  },
   "extractors": [
     "manifests",
     "mdintent",
@@ -43,20 +48,22 @@
   "config_hash": "sha256:73d78ea79f51e19979d4c7d00bd9463ae684ebcb909116abad86675323c32c05",
   "ignore_glob_hash": "sha256:7523cc6397a498e151125a682d28fbf6df20c6f51f6dfaf18fd8f5239a20d2d8",
   "output_hashes": {
-    "facts.jsonl": "sha256:082563dc7b012fa03326a2b5b22771f939ffce99e02b22e140129a8dd4eb9d22",
-    "insights.json": "sha256:b6f7a9c97a859924b604f82ccfb2eb847a85cc81cce33be5494a94c2e444d8c3",
-    "llm_context.md": "sha256:48ac828a1cd54fb1de342a0eb6c7d7fb34cf3df6f67d39320097921bdc385f8d"
+    "facts.jsonl": "sha256:0add098764dc6d9c70c474f54e944148116e85fc7219312294c4f2daea1adfc6",
+    "insights.json": "sha256:7f53d7743184934e8d754d7f95d40f123e0326b906d4c01cc5f007135e9e9fcd",
+    "llm_context.md": "sha256:db25c57f994a2ee92370cf4aec2eb68cf25985bd46d74d7db58c9107f3b2e703"
   },
-  "fact_count": 511,
-  "insight_count": 26,
+  "fact_count": 1228,
+  "insight_count": 75,
   "quality": {
-    "files_seen": 83,
-    "files_parsed": 36,
+    "files_seen": 143,
+    "files_parsed": 64,
     "files_skipped": 0,
-    "dirs_skipped": 8,
+    "dirs_skipped": 10,
     "skipped_sample": [
       ".git/ (glob: **/.git/**)",
       "arh-memory/target/ (glob: **/target/**)",
+      "arh-sandbox/target/ (glob: **/target/**)",
+      "osar-eval/__pycache__/ (glob: **/__pycache__/**)",
       "src-tauri/target/ (glob: **/target/**)",
       "ui/vendor/ (glob: **/vendor/**)",
       "ui-react/dist/ (glob: **/dist/**)",
@@ -65,19 +72,19 @@
       "vendor/ (glob: **/vendor/**)"
     ],
     "parse_errors": 0,
-    "heuristic_insights": 26,
+    "heuristic_insights": 75,
     "coverage": {
       "services_total": 0,
       "coverage_gaps": 0,
       "unresolved_edges": 0,
       "extractors_reporting": 1,
-      "extraction_unresolved": 9
+      "extraction_unresolved": 10
     },
     "census": {
-      "files_walked": 83,
-      "parsed": 36,
+      "files_walked": 143,
+      "parsed": 64,
       "excluded_by_ignore": 0,
-      "excluded_by_kind": 38,
+      "excluded_by_kind": 69,
       "excluded_kinds": {
         "(no extension)": 1,
         ".bak": 1,
@@ -85,15 +92,16 @@
         ".db": 1,
         ".db-shm": 1,
         ".db-wal": 1,
+        ".err": 5,
         ".gitignore": 1,
         ".ico": 1,
         ".json": 9,
-        ".log": 1,
-        ".png": 16,
-        ".ps1": 1,
+        ".log": 9,
+        ".png": 32,
+        ".ps1": 3,
         ".txt": 2
       },
-      "skipped_with_cause": 9,
+      "skipped_with_cause": 10,
       "top_skip_causes": [
         {
           "cause": "claimed by typescript, no facts emitted",
@@ -101,7 +109,7 @@
         },
         {
           "cause": "claimed by manifests, no facts emitted",
-          "count": 3
+          "count": 4
         }
       ]
     }
