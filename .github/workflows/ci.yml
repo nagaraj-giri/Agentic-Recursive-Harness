@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout Agentic Recursive Harness
+        uses: actions/checkout@v4
+        with:
+          path: Agentic Recursive Harness
+
+      - name: Checkout sibling OSAR Runtime
+        uses: actions/checkout@v4
+        with:
+          repository: Musaid-ai/osar-framework
+          token: ${{ secrets.OSAR_REPO_TOKEN }}
+          path: OSAR Runtime
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Agentic Recursive Harness
+
+      - name: Run workspace tests
+        working-directory: Agentic Recursive Harness
+        run: cargo test --workspace
+
+      - name: Build arh CLI release binary
+        working-directory: Agentic Recursive Harness
+        run: cargo build --release -p arh-cli

@@ -1,0 +1,27 @@
+[package]
+name = "arh-harness"
+description = "Agentic Recursive Harness (ARH): unified adaptive agent loop, FreeHand context pruning & metering, prompted tool protocol, Code Mode orchestration, and DREAM-RSI failure recovery on OSAR Runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+futures.workspace = true
+osar-core.workspace = true
+osar-llm.workspace = true
+osar-memory.workspace = true
+osar-policy.workspace = true
+osar-runtime.workspace = true
+osar-sandbox.workspace = true
+osar-store.workspace = true
+osar-tools.workspace = true
+arh-memory.workspace = true
+
+[dev-dependencies]
+osar-telemetry.workspace = true
+tokio = { version = "1", features = ["full"] }

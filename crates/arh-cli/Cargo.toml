@@ -1,0 +1,34 @@
+[package]
+name = "arh-cli"
+description = "The `arh` terminal CLI for Agentic Recursive Harness — interactive agent REPL, one-shot execution, evals, replay, and local memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "arh"
+path = "src/main.rs"
+
+[dependencies]
+arh-eval.workspace = true
+arh-harness.workspace = true
+arh-memory.workspace = true
+osar-core.workspace = true
+osar-llm.workspace = true
+osar-memory.workspace = true
+osar-runtime.workspace = true
+osar-sandbox.workspace = true
+osar-store.workspace = true
+osar-tools.workspace = true
+axum.workspace = true
+clap.workspace = true
+crossterm.workspace = true
+dirs.workspace = true
+futures.workspace = true
+ratatui.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
