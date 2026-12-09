@@ -59,90 +59,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "arh-cli"
+name = "arh"
 version = "0.1.0"
 dependencies = [
- "arh-eval",
- "arh-harness",
- "arh-memory",
+ "async-trait",
  "axum",
+ "boa_engine",
  "clap",
  "crossterm",
  "dirs",
  "futures",
- "osar-core",
- "osar-llm",
- "osar-memory",
- "osar-runtime",
- "osar-sandbox",
- "osar-store",
- "osar-tools",
- "ratatui",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "tokio-stream",
-]
-
-[[package]]
-name = "arh-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "serde_json",
-]
-
-[[package]]
-name = "arh-eval"
-version = "0.1.0"
-dependencies = [
- "arh-harness",
- "async-trait",
- "osar-core",
- "osar-llm",
- "osar-runtime",
- "osar-sandbox",
- "osar-store",
- "osar-tools",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "arh-harness"
-version = "0.1.0"
-dependencies = [
- "arh-memory",
- "async-trait",
- "futures",
- "osar-core",
- "osar-llm",
- "osar-memory",
- "osar-policy",
- "osar-runtime",
- "osar-sandbox",
- "osar-store",
- "osar-telemetry",
- "osar-tools",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "arh-memory"
-version = "0.1.0"
-dependencies = [
- "async-trait",
  "hex",
+ "keyring",
+ "rand 0.9.5",
+ "ratatui",
  "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
+ "thiserror",
  "tokio",
+ "tokio-stream",
 ]
 
 [[package]]
@@ -1615,131 +1553,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
-name = "osar-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "serde",
- "serde_json",
- "thiserror",
- "uuid",
-]
-
-[[package]]
-name = "osar-llm"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "dirs",
- "keyring",
- "osar-core",
- "osar-store",
- "osar-telemetry",
- "rand 0.9.5",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "osar-memory"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "osar-core",
- "osar-store",
- "reqwest",
- "serde_json",
-]
-
-[[package]]
-name = "osar-policy"
-version = "0.1.0"
-dependencies = [
- "osar-core",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "osar-runtime"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "dirs",
- "futures",
- "osar-core",
- "osar-llm",
- "osar-memory",
- "osar-policy",
- "osar-store",
- "osar-telemetry",
- "osar-tools",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "osar-sandbox"
-version = "0.1.0"
-dependencies = [
- "boa_engine",
- "osar-core",
- "osar-policy",
- "osar-tools",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "osar-store"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "hex",
- "osar-core",
- "osar-telemetry",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "osar-telemetry"
-version = "0.1.0"
-dependencies = [
- "osar-core",
- "rand 0.9.5",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "osar-tools"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "osar-core",
- "osar-policy",
- "osar-store",
- "osar-telemetry",
- "rand 0.9.5",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
-]
-
-[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2895,17 +2708,6 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
-
-[[package]]
-name = "uuid"
-version = "1.29.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
-dependencies = [
- "getrandom 0.4.4",
- "js-sys",
- "wasm-bindgen",
-]
 
 [[package]]
 name = "vcpkg"
