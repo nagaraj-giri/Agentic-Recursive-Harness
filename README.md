@@ -8,7 +8,7 @@ can read code, run commands, edit files and verify its own work.
 Its design follows recent harness research: **Microsoft FreeHand** (the best harness for a frontier
 model decides the least), **Microsoft SkillOpt** (skills as trainable parameters behind a validation
 gate) and **Google RRSI / Harness²** (regularized, overfitting-resistant self-improvement).
-ARH includes the required **OSAR Runtime** crates in this repository. The LLM gateway, tool/policy gateway, audit log, telemetry, memory and sandbox build with ARH; users do not need a private sibling checkout or a second repository.
+ARH is **one standalone Cargo package**: the full **OSAR runtime** (LLM gateway, tool/policy gateway, audit log, telemetry, memory and sandbox) is integrated as internal modules. No private repository, sibling checkout, workspace setup or database is needed — clone, build, run. State lives **in-memory by default**; optional SQLite persistence is one feature flag away.
 
 > **Status: alpha.** ARH has **not yet been scored on an external benchmark** (Terminal-Bench,
 > SWE-bench). `arh bench` (default suite) is a synthetic smoke test with a scripted provider, not
@@ -52,8 +52,9 @@ ARH includes the required **OSAR Runtime** crates in this repository. The LLM ga
 | **Self-improving skills** | Versioned skill files edited in bounded steps. An edit is promoted **only** on measured held-out results, past a noise band and a cost rule; rejected edits are remembered. See [below](#self-improvement-skillopt--rrsi). |
 | **Any provider** | Anthropic, OpenAI, Gemini, DeepSeek, Groq, xAI, Mistral, OpenRouter, Together, Fireworks, Ollama (local and cloud), LM Studio, llama.cpp, vLLM and more, plus subscription CLIs. One policy and audit trail for all of them. |
 | **Terminal UI** | Full-screen TUI with `/provider` connect flow and `/models` switcher (Ctrl+P), tabs, git-worktree team mode, plan mode, undo/redo with workspace snapshots, approvals, sessions, skins, and Markdown/diff/Mermaid rendering. |
-| **Observability** | Every LLM call and tool call is recorded with tokens, cost and latency in a local SQLite store with a tamper-evident audit chain; OpenTelemetry export via OSAR. |
-| **Local memory** | Temporal knowledge graph on SQLite (FTS5 + optional Ollama embeddings) for durable facts and preferences. |
+| **Observability** | Every LLM call and tool call is recorded with tokens, cost and latency in the runtime store (in-memory by default, SQLite with `--persist`) with a tamper-evident audit chain; OpenTelemetry export via OSAR. |
+| **Local memory** | Temporal knowledge graph (hybrid keyword + optional Ollama embeddings) for facts and preferences — in-memory by default, durable SQLite FTS5 with `--persist`. |
+| **Zero-setup storage** | No database to install or configure. Add `--features sqlite` at build time and `--persist` at run time only if you want state to survive restarts. |
 | **Headless mode** | `arh serve` exposes an HTTP + SSE API; `arh attach` connects a thin terminal client to it. |
 
 ## How a turn works
@@ -76,7 +77,8 @@ ARH includes the required **OSAR Runtime** crates in this repository. The LLM ga
  ④ loop  model ⇄ tools   (parallel reads · approvals · meter after every round ·
      │                     context.prune · malformed-call recovery · turn guard)
      ▼
- ⑤ record  tokens, cost, latency, spans, audit entry  →  osar.db
+ ⑤ record  tokens, cost, latency, spans, audit entry  →  runtime store
+           (in-memory by default · osar.db with --persist + sqlite feature)
 ```
 
 ## Architecture
@@ -93,34 +95,39 @@ ARH includes the required **OSAR Runtime** crates in this repository. The LLM ga
 └───────────────────────────────┬──────────────────────────────────────┘
                                 ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│  RUNTIME LAYER    OSAR Runtime (separate repo, sibling checkout)     │
+│  RUNTIME LAYER    OSAR runtime (integrated modules, same package)    │
 │  LLM gateway (streaming, caching, retries, budgets) · tool & MCP     │
-│  gateway · policy & approvals · sandbox · SQLite store · telemetry   │
+│  gateway · policy & approvals · sandbox · store · telemetry          │
+│  storage: in-memory (default) · optional SQLite (feature `sqlite`)   │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-| Crate | Purpose |
+One package (`arh`), one binary. The former crates are now internal modules:
+
+| Module | Purpose |
 |---|---|
-| `arh-core` | Headless traits shared by CLI, desktop and cloud runners |
-| `arh-harness` | The agent loop (`run_tool_loop`), tool profiles and per-message routing, FreeHand/structured prompts and meter, workspace tools, shell sessions, snapshots and worktrees, SkillOpt/RRSI skill store and optimizer |
-| `arh-memory` | Local temporal knowledge graph (SQLite FTS5 + embeddings + typed edges) |
-| `arh-eval` | Eval suites, `real` task benchmark runner, replay worlds, synthetic smoke benchmark |
-| `arh-cli` | The `arh` binary: TUI, REPL, one-shot runs and all subcommands |
+| `arh_core` | Headless traits shared by CLI, desktop and cloud runners |
+| `arh_harness` | The agent loop (`run_tool_loop`), tool profiles and per-message routing, FreeHand/structured prompts and meter, workspace tools, shell sessions, snapshots and worktrees, SkillOpt/RRSI skill store and optimizer |
+| `arh_memory` | Local temporal knowledge graph (hybrid keyword/vector retrieval + typed edges; SQLite FTS5 with the `sqlite` feature) |
+| `arh_eval` | Eval suites, `real` task benchmark runner, replay worlds, synthetic smoke benchmark |
+| `osar_*` | The integrated OSAR runtime: core types, LLM gateway, tools/MCP, policy, sandbox, store, telemetry, memory, job runtime |
+| `src/cli` | The `arh` binary: TUI, REPL, one-shot runs and all subcommands |
 
 ## Get started
 
-ARH is self-contained: clone this repository once, then build the CLI.
+ARH is self-contained: clone this repository once, then build the CLI. No other repository,
+runtime installation or database is required.
 
 ```bash
 git clone https://github.com/nagaraj-giri/Agentic-Recursive-Harness.git
 cd Agentic-Recursive-Harness
-cargo build --release -p arh-cli --locked
+cargo build --release --locked
 ```
 
 Run `target/release/arh` (Windows: `target/release/arh.exe`). After a verified release and lockfile are published, install from Git with:
 
 ```bash
-cargo install --git https://github.com/nagaraj-giri/Agentic-Recursive-Harness --package arh-cli --locked
+cargo install --git https://github.com/nagaraj-giri/Agentic-Recursive-Harness --locked
 ```
 
 
@@ -130,59 +137,54 @@ cargo install --git https://github.com/nagaraj-giri/Agentic-Recursive-Harness --
 | Need | Windows | macOS | Linux |
 |---|---|---|---|
 | Rust 1.82+ | [rustup-init.exe](https://rustup.rs) | `curl https://sh.rustup.rs -sSf \| sh` | `curl https://sh.rustup.rs -sSf \| sh` |
-| C/C++ build tools | Visual Studio Build Tools, workload "Desktop development with C++" | `xcode-select --install` | `sudo apt install build-essential pkg-config` (or your distro's equivalent) |
+| C/C++ build tools (linker; a C compiler is additionally needed only for the optional `sqlite` feature) | Visual Studio Build Tools, workload "Desktop development with C++" | `xcode-select --install` | `sudo apt install build-essential pkg-config` (or your distro's equivalent) |
 | Git | [git-scm.com](https://git-scm.com) | included with Xcode tools | `sudo apt install git` |
 | A model (any one) | an API key, [Ollama](https://ollama.com), or a vendor CLI you already use (Claude Code, Codex, Gemini CLI, Qwen Code) | same | same |
 
 ### 2. Install
 
-ARH builds against **OSAR Runtime**, which must sit in a folder named `OSAR Runtime` **next to** this repo:
-
-```
-app/
-  OSAR Runtime/                 ← github.com/Musaid-ai/osar-framework
-  Agentic Recursive Harness/    ← this repo
-```
-
 **Option A: install from source (recommended).** Puts `arh` on your PATH (`~/.cargo/bin`).
 
 ```bash
-# macOS / Linux
-mkdir -p ~/app && cd ~/app
-git clone https://github.com/Musaid-ai/osar-framework.git "OSAR Runtime"
-git clone https://github.com/nagaraj-giri/Agentic-Recursive-Harness.git "Agentic Recursive Harness"
-cd "Agentic Recursive Harness"
-cargo install --path crates/arh-cli
-arh doctor
-```
-
-```powershell
-# Windows (PowerShell)
-mkdir $HOME\app; cd $HOME\app
-git clone https://github.com/Musaid-ai/osar-framework.git "OSAR Runtime"
-git clone https://github.com/nagaraj-giri/Agentic-Recursive-Harness.git "Agentic Recursive Harness"
-cd "Agentic Recursive Harness"
-cargo install --path crates/arh-cli
+git clone https://github.com/nagaraj-giri/Agentic-Recursive-Harness.git
+cd Agentic-Recursive-Harness
+cargo install --path .
 arh doctor
 ```
 
 **Option B: build without installing.** The binary lands in `target/release/arh` (`arh.exe` on Windows).
 
 ```bash
-cargo build --release -p arh-cli
+cargo build --release
 ./target/release/arh doctor
 ```
 
 **Option C: run straight from the source tree** (slower start, good while developing ARH itself).
 
 ```bash
-cargo run -p arh-cli --              # terminal UI
-cargo run -p arh-cli -- run "hi"     # one-shot
+cargo run --              # terminal UI
+cargo run -- run "hi"     # one-shot
 ```
 
-**Update:** `git pull` in both folders, then `cargo install --path crates/arh-cli --force`.
+**Update:** `git pull`, then `cargo install --path . --force`.
 If Windows says "Access is denied" while replacing `arh.exe`, close running `arh` sessions first.
-**Uninstall:** `cargo uninstall arh-cli`, then delete the data folder shown by `arh doctor`.
+**Uninstall:** `cargo uninstall arh`, then delete the data folder shown by `arh doctor`.
+
+#### Storage: in-memory by default, SQLite optional
+
+Out of the box ARH keeps runtime state and the memory graph **in-memory** — there is no database
+to install, configure or migrate, and `arh` starts instantly. Skills, terminal preferences and
+replay worlds are plain files in the data directory either way.
+
+To keep state across restarts, build with the optional `sqlite` feature and pass `--persist`:
+
+```bash
+cargo install --path . --features sqlite   # or: cargo build --release --features sqlite
+arh --persist                              # state + memory now live in <data-dir>/osar.db and memory.db
+```
+
+Without the feature, `--persist` exits with a clear error telling you to rebuild. The default
+build has no SQLite dependency at all.
 
 > Prebuilt binaries are not published yet. If your toolchain trips over the spaces in the folder
 > names, set a spaceless target dir: `export CARGO_TARGET_DIR=~/.cargo-targets/arh`
@@ -252,7 +254,7 @@ Tips: say what "done" means (`...and the tests pass`), name files when you know 
 | `arh serve` · `arh attach <url>` | Headless HTTP + SSE server, and a terminal client for it |
 | `arh skin [name] [--pin] [--calm true\|false]` | Terminal colour themes and Calm Mode |
 
-**Global flags:** `--provider <id>` · `--model <name>` · `--mode auto|freehand|structured` · `-C/--workdir <dir>` · `--data-dir <dir>` (`ARH_HOME`) · `--user <id>` · `--plain`.
+**Global flags:** `--provider <id>` · `--model <name>` · `--mode auto|freehand|structured` · `-C/--workdir <dir>` · `--data-dir <dir>` (`ARH_HOME`) · `--user <id>` · `--plain` · `--persist` (durable SQLite state; requires a build with `--features sqlite`).
 
 ### Terminal UI: slash commands
 
@@ -319,11 +321,11 @@ Skills are short, versioned Markdown rule sets injected into the prompt when a t
 | `ARH_MAX_TURNS=<n>` | Runaway guard (default 150 frontier / 60 other). |
 | `ARH_LOCAL_REASONING=low\|medium\|high` | Let local thinking models think on task turns (default off). |
 | `ARH_LOCAL_CONTEXT=<tokens>` (or `OLLAMA_CONTEXT_LENGTH`) | Local context window (default 8192). ARH budgets for it and requests it from Ollama. |
-| `ARH_HOME` | Data directory (SQLite store, memory, skills). |
+| `ARH_HOME` | Data directory (skills, prefs, replay worlds; with `--persist` also the SQLite state and memory graph). |
 | `ARH_GIT` | Path to `git` if it is not on `PATH`. |
 
 See what ARH sends per turn on each route:
-`cargo test -p arh-harness --test prompt_budget -- --nocapture`
+`cargo test --test prompt_budget -- --nocapture`
 
 ## Benchmarking
 
@@ -365,4 +367,4 @@ Feature suggestions, bug reports, documentation improvements and code contributi
 
 ## Runtime source and attribution
 
-The nine OSAR crates required by ARH are included under `crates/osar-*` so public users can build the full harness without access to the original private OSAR repository. The included runtime components retain their Apache-2.0 license notices. The original OSAR repository remains separate and private.
+The OSAR runtime required by ARH is integrated into this package as the `src/osar_*` modules, so public users can build the full harness without access to the original private OSAR repository. The included runtime components retain their Apache-2.0 license notices (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). The original OSAR repository remains separate and private.

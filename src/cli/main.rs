@@ -1,0 +1,1218 @@
+//! `arh` — Agentic Recursive Harness terminal CLI.
+//!
+//! Run ARH directly in your terminal (Claude Code / OpenCode / FreeHand style) on OSAR Runtime:
+//! - `arh` / `arh chat`  — interactive coding & knowledge-work REPL in your current directory
+//! - `arh run "<task>"`  — one-shot autonomous execution with FreeHand mode, Code Mode & parallel reads
+//! - `arh bench`         — run the 5-pillar reproducible ARH vs. Baseline ablation benchmark suite
+//! - `arh skills`        — inspect RRSI-governed SkillOpt skills and Harness² workspace probes
+//! - `arh eval`          — run deterministic / LLM-as-judge eval suites or capture production jobs
+//! - `arh replay`        — DREAM-RSI zero-cost offline replay worlds & Pareto policy evaluation
+//! - `arh memory`        — query or add to ARH's local temporal knowledge graph
+//! - `arh providers`     — inspect configured BYOK / Ollama / CLI providers
+//! - `arh approvals`     — review and approve/deny pending policy-gated actions
+//! - `arh tasks`         — manage dependency-aware workspace tasks (`.arh/tasks.json`)
+//! - `arh skin`          — list, switch, or pin ARH terminal color skins & Calm Mode
+//! - `arh serve`         — run headless HTTP + SSE server (`arh attach <url>` to connect)
+//! - `arh optimize`      — closed-loop RRSI + SkillOpt self-improvement over recent jobs
+//! - `arh doctor`        — verify runtime, providers, tools, skills, probes, memory & sandbox
+mod provider_wizard;
+mod render;
+mod serve;
+mod theme;
+mod tui;
+
+use arh::arh_harness::{
+    detect_open_world_probes, run_optimization_cycle, run_tool_loop, Harness, HarnessMode,
+    LoopConfig, NoopToolHook, TaskGraph, TaskItem, TaskStatus,
+};
+use clap::{Parser, Subcommand, ValueEnum};
+use arh::osar_core::{Agent, Ctx, LlmRequest, Message, Principal};
+use serde_json::Value;
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ModeArg {
+    Auto,
+    Freehand,
+    Structured,
+}
+
+impl From<ModeArg> for HarnessMode {
+    fn from(m: ModeArg) -> Self {
+        match m {
+            ModeArg::Auto => HarnessMode::Auto,
+            ModeArg::Freehand => HarnessMode::FreeHand,
+            ModeArg::Structured => HarnessMode::Structured,
+        }
+    }
+}
+
+#[derive(Parser)]
+#[command(
+    name = "arh",
+    version,
+    about = "Agentic Recursive Harness (ARH) — FreeHand + RRSI + SkillOpt + Code Mode terminal CLI on OSAR Runtime"
+)]
+struct Cli {
+    /// Data directory for skills, prefs, and replay worlds — and, with --persist, durable state (default: OS data dir/arh)
+    #[arg(long, env = "ARH_HOME", global = true)]
+    data_dir: Option<PathBuf>,
+
+    /// Persist runtime state and memory to SQLite in the data directory (requires a build with --features sqlite).
+    /// Default: everything lives in-memory for the session — zero database setup.
+    #[arg(long, global = true)]
+    persist: bool,
+
+    /// Working directory for file, shell, and Code Mode operations (default: current directory)
+    #[arg(long, short = 'C', global = true)]
+    workdir: Option<PathBuf>,
+
+    /// User id recorded in telemetry and audit logs
+    #[arg(long, env = "ARH_USER", default_value = "local", global = true)]
+    user: String,
+
+    /// Override LLM provider id (e.g. openai, anthropic, gemini, deepseek, ollama, cli:claude-code)
+    #[arg(long, global = true)]
+    provider: Option<String>,
+
+    /// Override model name
+    #[arg(long, global = true)]
+    model: Option<String>,
+
+    /// Prompt scaffolding mode: auto (FreeHand for frontier, Structured for local/small), freehand, structured
+    #[arg(long, value_enum, default_value_t = ModeArg::Auto, global = true)]
+    mode: ModeArg,
+
+    /// Use plain line-by-line REPL instead of the full-screen interactive terminal UI
+    #[arg(long, global = true)]
+    plain: bool,
+
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Interactive terminal session (default when running `arh` with no subcommand)
+    Chat,
+    /// Run a single prompt autonomously and exit
+    Run {
+        /// Task or question for ARH
+        text: String,
+    },
+    /// Run ARH's benchmark suites (`ablation` 5-pillar suite or `real` Terminal/SWE-bench runner)
+    Bench {
+        /// Suite to run: `ablation` (default, 5-pillar offline suite) or `real` (isolated coding tasks)
+        #[arg(long, default_value = "ablation")]
+        suite: String,
+        /// Optional JSON/JSONL dataset file for `--suite real`
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Optional path to write full JSON benchmark report
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Inspect RRSI-governed skills and Harness² open-world verification probes
+    Skills {
+        #[command(subcommand)]
+        cmd: SkillCmd,
+    },
+    /// Run deterministic / LLM-as-judge evaluation suites
+    Eval {
+        #[command(subcommand)]
+        cmd: EvalCmd,
+    },
+    /// DREAM-RSI offline replay worlds & zero-cost policy evaluation
+    Replay {
+        #[command(subcommand)]
+        cmd: ReplayCmd,
+    },
+    /// Inspect or update ARH's local temporal knowledge graph
+    Memory {
+        #[command(subcommand)]
+        cmd: MemCmd,
+    },
+    /// Inspect configured providers, browse 75+ model catalog, or set up BYOK/local providers
+    Providers {
+        #[command(subcommand)]
+        cmd: Option<ProviderCmd>,
+    },
+    /// Run headless ARH HTTP + SSE daemon (connect from any terminal via `arh attach <url>`)
+    Serve {
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 4096)]
+        port: u16,
+        #[arg(long, env = "ARH_SERVER_TOKEN")]
+        token: Option<String>,
+    },
+    /// Attach a lightweight terminal client to a running `arh serve` instance
+    Attach {
+        /// Base URL of `arh serve` (e.g. http://127.0.0.1:4096)
+        url: String,
+        #[arg(long, env = "ARH_SERVER_TOKEN")]
+        token: Option<String>,
+    },
+    /// Run a closed-loop RRSI + SkillOpt self-improvement cycle over recent jobs (kept across runs with --persist)
+    Optimize {
+        /// Preview candidate patch & RRSI critic score without modifying SkillStore
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// List, approve, or deny pending policy-gated actions
+    Approvals {
+        #[arg(long)]
+        approve: Option<String>,
+        #[arg(long)]
+        deny: Option<String>,
+    },
+    /// Manage dependency-aware workspace tasks in `.arh/tasks.json`
+    Tasks {
+        #[command(subcommand)]
+        cmd: TaskCmd,
+    },
+    /// List, activate, or project-pin terminal skins & Calm Mode
+    Skin {
+        /// Optional skin name to activate (omit to list all available skins)
+        name: Option<String>,
+        /// Pin the selected skin to `<workdir>/.arh/theme.json`
+        #[arg(long)]
+        pin: bool,
+        /// Enable or disable Calm Mode (`--calm true|false`)
+        #[arg(long)]
+        calm: Option<bool>,
+    },
+    /// Diagnose OSAR runtime, providers, tools, skills, probes, memory, and audit chain
+    Doctor,
+}
+
+#[derive(Subcommand)]
+enum ProviderCmd {
+    /// List active/detected providers
+    List,
+    /// Select and persist the active provider (and optional model) used across ARH sessions
+    Use {
+        provider: String,
+        model: Option<String>,
+    },
+    /// Browse all 27 cloud & local presets and 75+ curated models with context & pricing
+    Catalog {
+        /// Optional preset filter (e.g. ollama, ollama-cloud, anthropic, openai, deepseek)
+        preset: Option<String>,
+    },
+    /// Register a cloud BYOK or local provider (`ollama`, `ollama-cloud`, `lmstudio`, `llamacpp`, `vllm`, `jan`, `anthropic`, ...)
+    Setup {
+        preset: String,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        key: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        base_url: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum TaskCmd {
+    /// List all tasks in `.arh/tasks.json`
+    List,
+    /// Show the next unblocked highest-priority task
+    Next,
+    /// Add a new task to `.arh/tasks.json`
+    Add {
+        title: String,
+        #[arg(long, default_value_t = 2)]
+        priority: u8,
+        #[arg(long, value_delimiter = ',')]
+        depends_on: Vec<String>,
+    },
+    /// Mark a task ID as done
+    Done { id: String },
+    /// Clear all tasks in `.arh/tasks.json`
+    Reset,
+}
+
+#[derive(Subcommand)]
+enum SkillCmd {
+    /// List all skills in the local RRSI SkillStore
+    List,
+    /// Show the full body and metadata of one skill
+    Show { id: String },
+    /// Show Harness² open-world verification probes detected in the workspace
+    Probes,
+}
+
+#[derive(Subcommand)]
+enum EvalCmd {
+    /// Execute a JSON EvalSuite file against ARH
+    Run {
+        file: PathBuf,
+        #[arg(long, default_value_t = 60)]
+        timeout_secs: u64,
+    },
+    /// Capture a historical job from the runtime store as a reusable EvalCase JSON
+    Capture {
+        job_id: String,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ReplayCmd {
+    /// Export a historical job from the runtime store into a frozen DREAM-RSI ReplayWorld JSON
+    Export {
+        job_id: String,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Evaluate the default HarnessPolicy across all saved ReplayWorlds (beta Pareto sweep)
+    Eval {
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum MemCmd {
+    /// Add a fact, preference, or episode to local memory
+    Add {
+        text: String,
+        #[arg(long, default_value = "fact")]
+        kind: String,
+        #[arg(long, default_value = "local")]
+        ns: String,
+    },
+    /// Hybrid semantic + keyword search over local memory
+    Search {
+        query: String,
+        #[arg(long, default_value = "local")]
+        ns: String,
+        #[arg(long, default_value_t = 8)]
+        limit: usize,
+    },
+    /// Print the compiled always-on user profile
+    Profile {
+        #[arg(long, default_value = "local")]
+        ns: String,
+    },
+}
+
+fn default_data_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("arh")
+}
+
+fn resolve_agent(cli: &Cli, h: &Harness) -> (Agent, bool) {
+    let provider = cli
+        .provider
+        .clone()
+        .or_else(|| h.rt.store.setting("selected_provider").filter(|id| h.rt.llm.has(id)))
+        .unwrap_or_default();
+    let model = cli
+        .model
+        .clone()
+        .or_else(|| {
+            if cli.provider.is_none() {
+                h.rt.store.setting("selected_model")
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+    let agent = Agent {
+        id: "arh-cli".into(),
+        name: "ARH".into(),
+        provider,
+        model,
+        tools: vec!["*".into()],
+        ..Default::default()
+    };
+    let native = h.rt.llm.agent_caps(&agent).native_tools;
+    (agent, native)
+}
+
+fn print_think(msg: String, kind: &str) {
+    match kind {
+        "tool" => {
+            if let Ok(v) = serde_json::from_str::<Value>(&msg) {
+                let label = v["label"].as_str().unwrap_or(&msg);
+                eprintln!("  ▸ {label}");
+            }
+        }
+        "tool_done" => {
+            if let Ok(v) = serde_json::from_str::<Value>(&msg) {
+                let name = v["name"].as_str().unwrap_or("");
+                let st = v["status"].as_str().unwrap_or("done");
+                if st != "done" {
+                    eprintln!("    ↳ {name}: {st}");
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+async fn run_repl(cli: &Cli, h: &Harness, workdir: PathBuf) {
+    let (agent, native) = resolve_agent(cli, h);
+    let mut mode: HarnessMode = cli.mode.into();
+    let resolved = mode.resolve(&agent.provider, &agent.model);
+    println!(
+        "ARH v{} (OSAR Runtime) · provider={} · mode={:?} · workdir={}",
+        env!("CARGO_PKG_VERSION"),
+        if agent.provider.is_empty() {
+            "none (run `arh doctor`)"
+        } else {
+            &agent.provider
+        },
+        resolved,
+        workdir.display()
+    );
+    println!("Commands: /mode auto|freehand|structured, /skills, /probes, /approvals, /clear, /exit\n");
+
+    let mut sys = h.build_system_prompt("", &agent, Some(&workdir), mode);
+    let mut history: Vec<Message> = vec![Message::system(sys.clone())];
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+
+    loop {
+        print!("arh> ");
+        let _ = stdout.flush();
+        let mut line = String::new();
+        match stdin.lock().read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("read error: {e}");
+                break;
+            }
+        }
+        let input = line.trim();
+        if input.is_empty() {
+            continue;
+        }
+        if let Some(m) = input.strip_prefix("/mode ") {
+            mode = match m.trim().to_lowercase().as_str() {
+                "freehand" => HarnessMode::FreeHand,
+                "structured" => HarnessMode::Structured,
+                _ => HarnessMode::Auto,
+            };
+            sys = h.build_system_prompt("", &agent, Some(&workdir), mode);
+            if let Some(first) = history.first_mut() {
+                *first = Message::system(sys.clone());
+            }
+            println!("(mode set to {:?} -> resolved {:?})", mode, mode.resolve(&agent.provider, &agent.model));
+            continue;
+        }
+        match input {
+            "/exit" | "/quit" => break,
+            "/clear" => {
+                history = vec![Message::system(sys.clone())];
+                println!("(conversation cleared)");
+                continue;
+            }
+            "/skills" => {
+                for sk in h.skills.list() {
+                    println!("  {} (v{}, ~{} tok) — {}", sk.id, sk.version, sk.token_estimate(), sk.name);
+                }
+                continue;
+            }
+            "/probes" => {
+                let probes = detect_open_world_probes(&workdir);
+                if probes.is_empty() {
+                    println!("No project probes detected in {}.", workdir.display());
+                } else {
+                    for (name, cmd) in probes {
+                        println!("  {name}: `{cmd}`");
+                    }
+                }
+                continue;
+            }
+            "/approvals" => {
+                match h.rt.store.approvals("pending") {
+                    Ok(list) if list.is_empty() => println!("No pending approvals."),
+                    Ok(list) => {
+                        for a in list {
+                            println!(
+                                "  {} · {} ({})",
+                                a["id"].as_str().unwrap_or(""),
+                                a["tool"].as_str().unwrap_or(""),
+                                a["reason"].as_str().unwrap_or("")
+                            );
+                        }
+                    }
+                    Err(e) => eprintln!("error: {e}"),
+                }
+                continue;
+            }
+            _ => {}
+        }
+
+        // Refresh active system prompt with task-matched RRSI skills
+        let task_sys = h.build_system_prompt(input, &agent, Some(&workdir), mode);
+        if let Some(first) = history.first_mut() {
+            *first = Message::system(task_sys);
+        }
+        history.push(Message::user(input));
+
+        let req = LlmRequest {
+            messages: history.clone(),
+            cache_system: true,
+            max_tokens: Some(4096),
+            timeout_secs: Some(300),
+            ..Default::default()
+        };
+        let cx = Ctx {
+            principal: Principal::user(&cli.user),
+            workdir: Some(workdir.clone()),
+            ..Default::default()
+        };
+        let cfg = LoopConfig {
+            tools: h.tools_for_message(&agent, mode, input, &history),
+            granted_patterns: vec!["*".into()],
+            native_tools: native,
+            ..Default::default()
+        };
+
+        match run_tool_loop(
+            &h.rt,
+            &agent,
+            &cx,
+            req,
+            cfg,
+            &NoopToolHook,
+            &print_think,
+            &|chunk| {
+                print!("{chunk}");
+                let _ = io::stdout().flush();
+            },
+        )
+        .await
+        {
+            Ok(res) => {
+                let cost = res
+                    .cost_usd
+                    .map(|c| format!(" · ${c:.4}"))
+                    .unwrap_or_default();
+                eprintln!(
+                    "\n  [done: {} turns · {} tools ({} parallel) · {} pruned · cache {:.0}%{} · {}ms]",
+                    res.turns_used,
+                    res.tool_calls_made,
+                    res.parallel_batches,
+                    res.pruned_count,
+                    res.cache_hit_ratio * 100.0,
+                    cost,
+                    res.elapsed_ms
+                );
+                println!();
+                history.push(Message::assistant(res.response.text));
+            }
+            Err(e) => {
+                eprintln!("\n[arh error] {e}\n");
+            }
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+    let dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
+    let workdir = cli
+        .workdir
+        .clone()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+
+    if let Some(Cmd::Bench { suite, file, out }) = &cli.cmd {
+        if suite.eq_ignore_ascii_case("ablation") {
+            match arh::arh_eval::bench::run_full_benchmark().await {
+                Ok(rep) => {
+                    println!("=== {} ===", rep.suite);
+                    println!(
+                        "Result: {}/{} pillars passed in {}ms\n",
+                        rep.passed, rep.total, rep.total_elapsed_ms
+                    );
+                    for a in &rep.ablations {
+                        let badge = if a.passed { "PASS" } else { "FAIL" };
+                        println!(
+                            "[{badge}] {}\n       Baseline ({}): {:.2} {}\n       ARH      ({}): {:.2} {}\n       Delta: {} ({}ms)\n",
+                            a.name,
+                            a.baseline_label,
+                            a.baseline_value,
+                            a.unit,
+                            a.arh_label,
+                            a.arh_value,
+                            a.unit,
+                            a.improvement_summary,
+                            a.elapsed_ms
+                        );
+                    }
+                    if let Some(path) = out {
+                        let json = serde_json::to_string_pretty(&rep).unwrap();
+                        let _ = std::fs::write(path, json);
+                        println!("Saved JSON report to {}", path.display());
+                    }
+                    if rep.passed < rep.total {
+                        std::process::exit(1);
+                    }
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("arh bench: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        // `--suite real` falls through after Harness::boot so it can run live agent tasks!
+        let _ = file;
+    }
+
+    if let Some(Cmd::Attach { url, token }) = &cli.cmd {
+        if let Err(e) = serve::run_attach(url, token.clone()).await {
+            eprintln!("arh attach: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if let Some(Cmd::Providers { cmd: Some(ProviderCmd::Catalog { preset }) }) = &cli.cmd {
+        println!(
+            "OSAR/ARH Provider Catalog ({} presets · {} curated models)\n",
+            arh::osar_llm::PRESETS.len(),
+            arh::osar_llm::MODEL_CATALOG.len()
+        );
+        for (name, kind, url, needs_key, _, def_m) in arh::osar_llm::PRESETS {
+            if let Some(f) = preset {
+                if !name.eq_ignore_ascii_case(f) && !name.contains(&f.to_lowercase()) {
+                    continue;
+                }
+            }
+            let auth = if *needs_key { "BYOK" } else { "local" };
+            println!("• {name:<16} [{kind:<13} | {auth:<5}]  default={def_m}  ({url})");
+            for m in arh::osar_llm::catalog_for_preset(name) {
+                let price = if m.input_per_m_usd > 0.0 {
+                    format!("${:.2}/${:.2} per 1M", m.input_per_m_usd, m.output_per_m_usd)
+                } else {
+                    "local/free".into()
+                };
+                println!(
+                    "    - {:<44} {:>4}K ctx  tools={}  {price}",
+                    m.model,
+                    m.context_k,
+                    if m.native_tools { "native" } else { "prompt" }
+                );
+            }
+        }
+        println!("\nQuick setup: `arh providers setup <preset> [--key <api_key>] [--model <id>]`");
+        return;
+    }
+
+    if let Some(Cmd::Tasks { cmd }) = &cli.cmd {
+        let mut g = TaskGraph::load(&workdir);
+        match cmd {
+            TaskCmd::List => {
+                if g.tasks.is_empty() {
+                    println!("No tasks in {}. Add one with `arh tasks add \"<title>\"` or `/prd` in TUI.", TaskGraph::storage_path(&workdir).display());
+                } else {
+                    let (done, total) = g.progress();
+                    println!("Tasks ({done}/{total} done) — {}\n", TaskGraph::storage_path(&workdir).display());
+                    for t in &g.tasks {
+                        let deps = if t.depends_on.is_empty() {
+                            "—".into()
+                        } else {
+                            t.depends_on.join(",")
+                        };
+                        let ready = if t.status == TaskStatus::Done {
+                            "done"
+                        } else if g.is_unblocked(t) {
+                            "ready"
+                        } else {
+                            "blocked-by-deps"
+                        };
+                        println!(
+                            "{:<4}  [{:<11}]  P{}  {:<36}  deps={}  ({ready})",
+                            t.id,
+                            t.status.as_str(),
+                            t.priority,
+                            t.title,
+                            deps
+                        );
+                    }
+                }
+                return;
+            }
+            TaskCmd::Next => {
+                match g.next_unblocked() {
+                    Some(t) => println!(
+                        "Next task: {} [P{}] — {} ({})",
+                        t.id,
+                        t.priority,
+                        t.title,
+                        t.status.as_str()
+                    ),
+                    None => println!("No pending unblocked tasks."),
+                }
+                return;
+            }
+            TaskCmd::Add {
+                title,
+                priority,
+                depends_on,
+            } => {
+                let item = TaskItem {
+                    id: String::new(),
+                    title: title.clone(),
+                    description: String::new(),
+                    status: TaskStatus::Pending,
+                    priority: *priority,
+                    depends_on: depends_on.clone(),
+                    acceptance_criteria: vec![],
+                    subtasks: vec![],
+                    updated_at_ms: arh::osar_core::now_ms(),
+                };
+                match g.add_task(item) {
+                    Ok(added) => {
+                        if let Err(e) = g.save(&workdir) {
+                            eprintln!("arh tasks add: {e}");
+                            std::process::exit(1);
+                        }
+                        println!("Added {} [P{}] — {}", added.id, added.priority, added.title);
+                    }
+                    Err(e) => {
+                        eprintln!("arh tasks add: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
+            TaskCmd::Done { id } => {
+                match g.set_status(id, TaskStatus::Done) {
+                    Ok(t) => {
+                        let out = format!("Marked {} ({}) as done.", t.id, t.title);
+                        if let Err(e) = g.save(&workdir) {
+                            eprintln!("arh tasks done: {e}");
+                            std::process::exit(1);
+                        }
+                        println!("{out}");
+                    }
+                    Err(e) => {
+                        eprintln!("arh tasks done: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
+            TaskCmd::Reset => {
+                g.tasks.clear();
+                let _ = g.save(&workdir);
+                println!("Cleared {}", TaskGraph::storage_path(&workdir).display());
+                return;
+            }
+        }
+    }
+
+    if let Some(Cmd::Skin { name, pin, calm }) = &cli.cmd {
+        let mut prefs = theme::load_prefs(&dir, &workdir);
+        if let Some(c) = calm {
+            prefs.calm_mode = *c;
+        }
+        if let Some(n) = name {
+            let pal = theme::find_theme(&dir, n);
+            prefs.skin = pal.name.clone();
+            let saved = if *pin {
+                theme::pin_project_prefs(&workdir, &prefs)
+            } else {
+                theme::save_global_prefs(&dir, &prefs)
+            };
+            match saved {
+                Ok(p) => println!(
+                    "Skin set to `{}` (calm={}) -> {}",
+                    prefs.skin,
+                    prefs.calm_mode,
+                    p.display()
+                ),
+                Err(e) => {
+                    eprintln!("arh skin: {e}");
+                    std::process::exit(1);
+                }
+            }
+        } else if calm.is_some() || *pin {
+            let saved = if *pin {
+                theme::pin_project_prefs(&workdir, &prefs)
+            } else {
+                theme::save_global_prefs(&dir, &prefs)
+            };
+            match saved {
+                Ok(p) => println!(
+                    "Saved skin `{}` (calm={}) -> {}",
+                    prefs.skin,
+                    prefs.calm_mode,
+                    p.display()
+                ),
+                Err(e) => {
+                    eprintln!("arh skin: {e}");
+                    std::process::exit(1);
+                }
+            }
+        } else {
+            println!("Active skin: {} (calm={})\n", prefs.skin, prefs.calm_mode);
+            for t in theme::all_themes(&dir) {
+                let mark = if t.name.eq_ignore_ascii_case(&prefs.skin) { "*" } else { " " };
+                println!(
+                    " {mark} {:<16} accent=#{:02x}{:02x}{:02x}  bg=#{:02x}{:02x}{:02x}",
+                    t.name, t.accent.0, t.accent.1, t.accent.2, t.bg.0, t.bg.1, t.bg.2
+                );
+            }
+        }
+        return;
+    }
+
+    let bg = matches!(cli.cmd, Some(Cmd::Eval { cmd: EvalCmd::Run { .. } }));
+    let h = match Harness::boot_with(dir.clone(), bg, cli.persist).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("arh: failed to boot harness: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    match &cli.cmd {
+        None | Some(Cmd::Chat) => {
+            if !cli.plain && io::stdin().is_terminal() && io::stdout().is_terminal() {
+                if let Err(e) = tui::run_tui(
+                    h.clone(),
+                    workdir,
+                    cli.user.clone(),
+                    cli.provider.clone(),
+                    cli.model.clone(),
+                    cli.mode.into(),
+                )
+                .await
+                {
+                    eprintln!("arh tui error: {e}");
+                    std::process::exit(1);
+                }
+            } else {
+                run_repl(&cli, &h, workdir).await;
+            }
+        }
+        Some(Cmd::Tasks { .. }) | Some(Cmd::Skin { .. }) | Some(Cmd::Attach { .. }) => unreachable!(),
+        Some(Cmd::Bench { suite, file, out }) => {
+            let tasks = match file {
+                Some(p) => match arh::arh_eval::real_bench::load_tasks_file(p) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("arh bench --suite {suite}: failed to load {}: {e}", p.display());
+                        std::process::exit(1);
+                    }
+                },
+                None => arh::arh_eval::real_bench::builtin_mini_suite(),
+            };
+            let (agent, native) = resolve_agent(&cli, &h);
+            println!(
+                "Running Real-World Coding Benchmark ({} task(s)) with provider={} model={}…\n",
+                tasks.len(),
+                agent.provider,
+                if agent.model.is_empty() { "default" } else { &agent.model }
+            );
+            match arh::arh_eval::real_bench::run_real_benchmark(
+                &h,
+                &agent,
+                &cli.user,
+                native,
+                cli.mode.into(),
+                suite,
+                &tasks,
+            )
+            .await
+            {
+                Ok(rep) => {
+                    println!(
+                        "Result: {}/{} passed ({:.1}%) in {}ms\n",
+                        rep.passed,
+                        rep.total,
+                        rep.pass_rate * 100.0,
+                        rep.total_elapsed_ms
+                    );
+                    for r in &rep.results {
+                        let badge = if r.passed { "PASS" } else { "FAIL" };
+                        println!(
+                            "[{badge}] {:<26} turns={} tools={} tok={} cost=${:.4} ({}ms)",
+                            r.id, r.turns, r.tool_calls, r.tokens, r.cost_usd, r.elapsed_ms
+                        );
+                    }
+                    if let Some(p) = out {
+                        let _ = std::fs::write(p, serde_json::to_string_pretty(&rep).unwrap());
+                        println!("Saved JSON report to {}", p.display());
+                    }
+                }
+                Err(e) => {
+                    eprintln!("arh bench --suite real: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(Cmd::Run { text }) => {
+            let (agent, native) = resolve_agent(&cli, &h);
+            if agent.provider.is_empty() {
+                eprintln!("arh run: no provider selected yet. Select one with `arh providers use <provider> [model]`, pass `--provider <id> [--model <m>]`, or press Ctrl+P in `arh`.");
+                std::process::exit(1);
+            }
+            if !h.rt.llm.has(&agent.provider) {
+                let connected: Vec<String> = h.rt.llm.list().into_iter().map(|c| c.id).collect();
+                eprintln!(
+                    "arh run: provider `{}` is not connected. Connected: {}. Connect it with `/provider {}` in `arh`, or `arh providers setup {}`.",
+                    agent.provider,
+                    if connected.is_empty() { "none".to_string() } else { connected.join(", ") },
+                    agent.provider,
+                    agent.provider
+                );
+                std::process::exit(1);
+            }
+            match h
+                .run_prompt(
+                    text,
+                    &agent,
+                    &cli.user,
+                    Some(workdir),
+                    native,
+                    cli.mode.into(),
+                    &print_think,
+                    &|chunk| {
+                        print!("{chunk}");
+                        let _ = io::stdout().flush();
+                    },
+                )
+                .await
+            {
+                Ok(res) => {
+                    println!();
+                    if !res.approvals_pending.is_empty() {
+                        eprintln!(
+                            "Pending approvals: {} (run `arh approvals --approve <id>`)",
+                            res.approvals_pending.join(", ")
+                        );
+                    }
+                    // Spans are buffered and flushed by a 1s background loop; a one-shot run
+                    // exits before that tick, so write them now or traces/`osar.db` lose the run.
+                    h.rt.tel.flush().await;
+                }
+                Err(e) => {
+                    eprintln!("arh run: {e}");
+                    h.rt.tel.flush().await; // process::exit skips destructors
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(Cmd::Skills { cmd }) => match cmd {
+            SkillCmd::List => {
+                for sk in h.skills.list() {
+                    println!(
+                        "{}  v{}  ~{} tok  triggers=[{}]  — {}",
+                        sk.id,
+                        sk.version,
+                        sk.token_estimate(),
+                        sk.triggers.join(","),
+                        sk.name
+                    );
+                }
+            }
+            SkillCmd::Show { id } => match h.skills.load(id) {
+                Some(sk) => println!("{}", sk.render_compact()),
+                None => {
+                    eprintln!("skill '{id}' not found");
+                    std::process::exit(1);
+                }
+            },
+            SkillCmd::Probes => {
+                let probes = detect_open_world_probes(&workdir);
+                if probes.is_empty() {
+                    println!("No local verification probes detected in {}", workdir.display());
+                } else {
+                    for (name, cmd) in probes {
+                        println!("{name}\t{cmd}");
+                    }
+                }
+            }
+        },
+        Some(Cmd::Eval { cmd }) => match cmd {
+            EvalCmd::Run { file, timeout_secs } => {
+                let suite = match arh::arh_eval::load_suite_file(file) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("arh eval: {e}");
+                        std::process::exit(1);
+                    }
+                };
+                match arh::arh_eval::run_suite(&h.rt, &suite, &cli.user, *timeout_secs).await {
+                    Ok(rep) => {
+                        println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                        if rep.failed > 0 {
+                            std::process::exit(1);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("arh eval: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            EvalCmd::Capture { job_id, out } => match arh::arh_eval::capture_job(&h.rt.store, job_id) {
+                Ok(case) => {
+                    let text = serde_json::to_string_pretty(&case).unwrap();
+                    if let Some(p) = out {
+                        let _ = std::fs::write(p, &text);
+                        println!("captured to {}", p.display());
+                    } else {
+                        println!("{text}");
+                    }
+                }
+                Err(e) => {
+                    eprintln!("arh eval capture: {e}");
+                    std::process::exit(1);
+                }
+            },
+        },
+        Some(Cmd::Replay { cmd }) => match cmd {
+            ReplayCmd::Export { job_id, dir: out_dir } => {
+                let target = out_dir.clone().unwrap_or_else(|| dir.join("replay_worlds"));
+                match arh::arh_eval::replay::export_replay_world(&h.rt.store, job_id) {
+                    Ok(w) => match arh::arh_eval::replay::save_replay_world(&target, &w) {
+                        Ok(path) => println!("exported replay world {} to {}", w.id, path.display()),
+                        Err(e) => {
+                            eprintln!("arh replay save: {e}");
+                            std::process::exit(1);
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("arh replay export: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            ReplayCmd::Eval { dir: in_dir } => {
+                let target = in_dir.clone().unwrap_or_else(|| dir.join("replay_worlds"));
+                let worlds = arh::arh_eval::replay::load_replay_pool(&target);
+                let policy = arh::arh_eval::replay::HarnessPolicy::default();
+                let report = arh::arh_eval::replay::evaluate_policy_on_pool(
+                    &policy,
+                    &worlds,
+                    arh::arh_eval::replay::DEFAULT_PARALLEL_LAMBDA,
+                );
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            }
+        },
+        Some(Cmd::Memory { cmd }) => match cmd {
+            MemCmd::Add { text, kind, ns } => {
+                let k = arh::arh_memory::Kind::parse(kind);
+                match h.mem.add(ns, k, text, arh::arh_memory::AddOpts::default()).await {
+                    Ok(n) => println!("added {} [{}]: {}", n.id, n.kind.as_str(), n.text),
+                    Err(e) => {
+                        eprintln!("arh memory add: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            MemCmd::Search { query, ns, limit } => match h.mem.search(ns, query, *limit, false).await {
+                Ok(hits) => {
+                    for hit in hits {
+                        println!(
+                            "{:.2} [{}] {} ({})",
+                            hit.score,
+                            hit.node.kind.as_str(),
+                            hit.node.text,
+                            hit.node.id
+                        );
+                    }
+                }
+                Err(e) => {
+                    eprintln!("arh memory search: {e}");
+                    std::process::exit(1);
+                }
+            },
+            MemCmd::Profile { ns } => match h.mem.profile(ns) {
+                Ok(p) => println!("{}", if p.trim().is_empty() { "(empty profile)" } else { &p }),
+                Err(e) => {
+                    eprintln!("arh memory profile: {e}");
+                    std::process::exit(1);
+                }
+            },
+        },
+        Some(Cmd::Providers { cmd }) => match cmd {
+            None | Some(ProviderCmd::List) => {
+                let sel_p = h.rt.store.setting("selected_provider");
+                let sel_m = h.rt.store.setting("selected_model").unwrap_or_default();
+                let list = h.rt.llm.list();
+                if list.is_empty() {
+                    println!("No providers detected. Run `arh providers catalog` or `arh providers setup <preset>`.");
+                } else {
+                    if let Some(sp) = &sel_p {
+                        println!("Selected: {sp} ({})\n", if sel_m.is_empty() { "provider model" } else { &sel_m });
+                    } else {
+                        println!("Selected: (none yet — run `arh providers use <provider> [model]` or press Ctrl+P in `arh`)\n");
+                    }
+                    for p in list {
+                        let is_sel = sel_p.as_deref() == Some(p.id.as_str());
+                        println!(
+                            "{}{}  kind={}  model={}",
+                            p.id,
+                            if is_sel { " *" } else { "" },
+                            p.kind,
+                            if is_sel && !sel_m.is_empty() { &sel_m } else { &p.default_model }
+                        );
+                    }
+                    println!("\nSelect active provider/model: `arh providers use <provider> [model]`");
+                    println!("Browse 27 presets & 80 models: `arh providers catalog`");
+                }
+            }
+            Some(ProviderCmd::Use { provider, model }) => {
+                if !h.rt.llm.has(provider) {
+                    eprintln!("Provider `{provider}` is not configured or detected. Run `arh providers` or `arh providers setup {provider}` first.");
+                    std::process::exit(1);
+                }
+                let chosen_model = model.clone().unwrap_or_else(|| {
+                    h.rt.llm
+                        .get(provider)
+                        .map(|(_, c)| c.default_model)
+                        .unwrap_or_default()
+                });
+                let _ = h.rt.store.set_setting("selected_provider", provider);
+                let _ = h.rt.store.set_setting("default_provider", provider);
+                let _ = h.rt.store.set_setting("selected_model", &chosen_model);
+                println!("Selected `{provider}` ({chosen_model}). All ARH sessions will now use this provider and model.");
+            }
+            Some(ProviderCmd::Catalog { .. }) => unreachable!(),
+            Some(ProviderCmd::Setup {
+                preset,
+                id,
+                key,
+                model,
+                base_url,
+            }) => {
+                let prov_id = id.clone().unwrap_or_else(|| preset.clone());
+                let cfg = arh::osar_llm::ProviderConfig {
+                    id: prov_id.clone(),
+                    preset: preset.clone(),
+                    base_url: base_url.clone().unwrap_or_default(),
+                    default_model: model.clone().unwrap_or_default(),
+                    ..Default::default()
+                };
+                match h.rt.llm.add_provider(cfg, key.as_deref()) {
+                    Ok(_) => println!(
+                        "Configured provider `{prov_id}` (preset={preset}). Switch to it with `arh --provider {prov_id}` or Ctrl+P."
+                    ),
+                    Err(e) => {
+                        eprintln!("arh providers setup failed: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        },
+        Some(Cmd::Serve { host, port, token }) => {
+            let (agent, _) = resolve_agent(&cli, &h);
+            let state = serve::ServerState {
+                harness: h.clone(),
+                workdir,
+                user: cli.user.clone(),
+                provider: agent.provider,
+                model: agent.model,
+                mode: cli.mode.into(),
+                token: token.clone(),
+                sessions: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            };
+            if let Err(e) = serve::run_server(state, host, *port).await {
+                eprintln!("arh serve: {e}");
+                std::process::exit(1);
+            }
+        }
+        Some(Cmd::Optimize { dry_run }) => {
+            let rep = run_optimization_cycle(&h, *dry_run);
+            println!("=== ARH Closed-Loop Optimizer (RRSI + SkillOpt) ===");
+            println!("Jobs scanned:       {}", rep.jobs_scanned);
+            println!("Failures analyzed:  {}", rep.failures_analyzed);
+            println!("Proposed edits:     {}", rep.proposed_edits);
+            println!("RRSI critic passed: {}", rep.critic_passed);
+            println!("Promoted:           {}", rep.promoted);
+            println!("Summary:            {}", rep.summary);
+        }
+        Some(Cmd::Approvals { approve, deny }) => {
+            let by = Principal::user(&cli.user);
+            if let Some(id) = approve {
+                match h.rt.decide(id, true, &by).await {
+                    Ok(_) => println!("approved {id}"),
+                    Err(e) => eprintln!("approve failed: {e}"),
+                }
+            } else if let Some(id) = deny {
+                match h.rt.decide(id, false, &by).await {
+                    Ok(_) => println!("denied {id}"),
+                    Err(e) => eprintln!("deny failed: {e}"),
+                }
+            } else {
+                match h.rt.store.approvals("pending") {
+                    Ok(list) if list.is_empty() => println!("No pending approvals."),
+                    Ok(list) => {
+                        for a in list {
+                            println!(
+                                "{}  tool={}  risk={}  reason={}",
+                                a["id"].as_str().unwrap_or(""),
+                                a["tool"].as_str().unwrap_or(""),
+                                a["risk"].as_str().unwrap_or(""),
+                                a["reason"].as_str().unwrap_or("")
+                            );
+                        }
+                    }
+                    Err(e) => eprintln!("approvals: {e}"),
+                }
+            }
+        }
+        Some(Cmd::Doctor) => {
+            let ok = |b: bool| if b { "ok  " } else { "MISS" };
+            println!("{} ARH data folder: {}", ok(dir.exists()), dir.display());
+            let providers = h.rt.llm.list();
+            println!(
+                "{} providers: {}",
+                ok(!providers.is_empty()),
+                if providers.is_empty() {
+                    "none detected".into()
+                } else {
+                    providers
+                        .iter()
+                        .map(|p| p.id.clone())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+            );
+            // Report what ARH will actually use. There is no hidden default: `arh run` and the TUI
+            // refuse to start until a provider is selected, so don't show the gateway's fallback guess.
+            let sel_p = h.rt.store.setting("selected_provider").filter(|p| !p.is_empty());
+            let sel_m = h.rt.store.setting("selected_model").unwrap_or_default();
+            match sel_p {
+                Some(p) if h.rt.llm.has(&p) => println!("ok   selected model: {} via {p}", if sel_m.is_empty() { "(provider default)" } else { &sel_m }),
+                Some(p) => println!("FAIL selected provider `{p}` is no longer connected; pick another with /models"),
+                None => println!("--   selected model: none yet (run `arh` and use /provider then /models, or `arh providers use <id> [model]`)"),
+            }
+            let (chain_ok, n) = h.rt.store.verify_audit().unwrap_or((false, 0));
+            println!("{} OSAR audit chain ({n} entries)", ok(chain_ok));
+            println!("{} registered tools: {}", ok(true), h.rt.tools.specs().len());
+            println!("{} RRSI skill store: {} skills", ok(true), h.skills.list().len());
+            let probes = detect_open_world_probes(&workdir);
+            println!(
+                "{} Harness² probes ({}): {}",
+                ok(true),
+                workdir.display(),
+                if probes.is_empty() {
+                    "none".into()
+                } else {
+                    probes.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
+                }
+            );
+            println!("ok   runtime state: {} ({})", h.rt.store.kind(), if cli.persist { "durable" } else { "in-memory, use --persist to keep state across runs" });
+            println!("ok   memory engine: arh-memory ({} + temporal graph)", if cli.persist { "SQLite FTS5" } else { "in-memory hybrid search" });
+            println!("ok   code mode sandbox: osar-sandbox (Boa JS/TS VM)");
+        }
+    }
+}
