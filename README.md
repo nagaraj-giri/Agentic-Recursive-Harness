@@ -17,7 +17,7 @@ ARH is **one standalone Cargo package**: the full **OSAR runtime** (LLM gateway,
 
 ---
 
-<p align="center"><img src="docs/images/arh-cli-overview.svg" alt="ARH terminal UI preview" width="100%"></p>
+<p align="center"><img src="docs/images/arh-cli-overview.png" alt="ARH terminal UI — live session view" width="100%"></p>
 
 <p align="center"><img src="docs/images/arh-architecture.svg" alt="ARH and OSAR architecture" width="100%"></p>
 
