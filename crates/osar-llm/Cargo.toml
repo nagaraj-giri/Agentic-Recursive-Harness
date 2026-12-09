@@ -1,0 +1,24 @@
+[package]
+name = "osar-llm"
+description = "LLM gateway for OSAR: one interface over OpenAI-compatible, Anthropic, Gemini, CLI agents and commands; BYOK, budgets, telemetry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+osar-core.workspace = true
+osar-store.workspace = true
+osar-telemetry.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+rand.workspace = true
+dirs.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }

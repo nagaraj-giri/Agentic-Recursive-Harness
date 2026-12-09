@@ -1,0 +1,17 @@
+[package]
+name = "osar-memory"
+description = "Memory backends for OSAR agents: local SQLite full-text, or Cognee knowledge graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+osar-core.workspace = true
+osar-store.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
+
+[dev-dependencies]
+tokio.workspace = true

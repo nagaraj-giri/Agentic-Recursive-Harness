@@ -1,0 +1,13 @@
+[package]
+name = "osar-policy"
+description = "Default-deny permissions, approvals and loop guards for OSAR agents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+osar-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

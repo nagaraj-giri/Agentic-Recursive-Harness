@@ -1,0 +1,22 @@
+[package]
+name = "osar-sandbox"
+description = "Pure-Rust JS/TS Code Mode sandbox and remote OpenSandbox client with gated MCP/host tool bindings and two-phase staged approvals"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+boa_engine = "0.20"
+osar-core.workspace = true
+osar-policy.workspace = true
+osar-tools.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+osar-store.workspace = true
+osar-telemetry.workspace = true
+tokio = { version = "1", features = ["full"] }

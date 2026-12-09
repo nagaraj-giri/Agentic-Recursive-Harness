@@ -8,7 +8,7 @@ can read code, run commands, edit files and verify its own work.
 Its design follows recent harness research: **Microsoft FreeHand** (the best harness for a frontier
 model decides the least), **Microsoft SkillOpt** (skills as trainable parameters behind a validation
 gate) and **Google RRSI / Harness²** (regularized, overfitting-resistant self-improvement).
-ARH runs on **OSAR Runtime**, which provides the LLM gateway, tool/policy gateway, audit log and telemetry.
+ARH includes the required **OSAR Runtime** crates in this repository. The LLM gateway, tool/policy gateway, audit log, telemetry, memory and sandbox build with ARH; users do not need a private sibling checkout or a second repository.
 
 > **Status: alpha.** ARH has **not yet been scored on an external benchmark** (Terminal-Bench,
 > SWE-bench). `arh bench` (default suite) is a synthetic smoke test with a scripted provider, not
@@ -16,6 +16,10 @@ ARH runs on **OSAR Runtime**, which provides the LLM gateway, tool/policy gatewa
 > same number of attempts.
 
 ---
+
+<p align="center"><img src="docs/images/arh-cli-overview.svg" alt="ARH terminal UI preview" width="100%"></p>
+
+<p align="center"><img src="docs/images/arh-architecture.svg" alt="ARH and OSAR architecture" width="100%"></p>
 
 ## Contents
 
@@ -31,6 +35,7 @@ ARH runs on **OSAR Runtime**, which provides the LLM gateway, tool/policy gatewa
 - [Security](#security)
 - [Research credits](#research-credits)
 - [License](#license)
+- [Author, contact and contributions](#author-contact-and-contributions)
 
 ---
 
@@ -103,6 +108,22 @@ ARH runs on **OSAR Runtime**, which provides the LLM gateway, tool/policy gatewa
 | `arh-cli` | The `arh` binary: TUI, REPL, one-shot runs and all subcommands |
 
 ## Get started
+
+ARH is self-contained: clone this repository once, then build the CLI.
+
+```bash
+git clone https://github.com/nagaraj-giri/Agentic-Recursive-Harness.git
+cd Agentic-Recursive-Harness
+cargo build --release -p arh-cli --locked
+```
+
+Run `target/release/arh` (Windows: `target/release/arh.exe`). After a verified release and lockfile are published, install from Git with:
+
+```bash
+cargo install --git https://github.com/nagaraj-giri/Agentic-Recursive-Harness --package arh-cli --locked
+```
+
+
 
 ### 1. Prerequisites
 
@@ -334,3 +355,14 @@ ARH is an independent project and is not affiliated with Microsoft, Google, Anth
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+
+## Author, contact and contributions
+
+Created and maintained by **Nagaraj Giri** as a personal open-source project. This is not an official product or endorsement of an employer or organization.
+
+Feature suggestions, bug reports, documentation improvements and code contributions are welcome. Please open a GitHub issue or pull request, or email [nagarajgiri.s@gmail.com](mailto:nagarajgiri.s@gmail.com). For feature proposals, include the use case and expected behavior; for code changes, include tests where practical and explain how you verified them.
+
+## Runtime source and attribution
+
+The nine OSAR crates required by ARH are included under `crates/osar-*` so public users can build the full harness without access to the original private OSAR repository. The included runtime components retain their Apache-2.0 license notices. The original OSAR repository remains separate and private.
