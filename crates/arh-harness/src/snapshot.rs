@@ -25,8 +25,11 @@ const SKIP_DIRS: &[&str] = &[
 const MAX_FALLBACK_FILE_BYTES: u64 = 512 * 1024;
 const MAX_FALLBACK_FILES: usize = 400;
 
-/// Locate `git` on `PATH` or common Windows install locations.
+/// Locate `git`: `ARH_GIT` env override, then `PATH`, then common Windows install locations.
 pub fn find_git_bin() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("ARH_GIT").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(p);
+    }
     if let Ok(out) = Command::new("git").arg("--version").output() {
         if out.status.success() {
             return Some(PathBuf::from("git"));
@@ -34,12 +37,15 @@ pub fn find_git_bin() -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        for candidate in [
-            r"C:\Program Files\Git\cmd\git.exe",
-            r"C:\Program Files (x86)\Git\cmd\git.exe",
-            r"C:\Users\nagaraj\Desktop\app\git\cmd\git.exe",
-        ] {
-            let p = PathBuf::from(candidate);
+        let mut candidates = vec![
+            PathBuf::from(r"C:\Program Files\Git\cmd\git.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"),
+        ];
+        // Per-user Git for Windows install.
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(PathBuf::from(local).join(r"Programs\Git\cmd\git.exe"));
+        }
+        for p in candidates {
             if p.is_file() {
                 return Some(p);
             }

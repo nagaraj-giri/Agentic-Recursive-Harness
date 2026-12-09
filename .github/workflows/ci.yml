@@ -20,7 +20,7 @@ jobs:
       - name: Checkout sibling OSAR Runtime
         uses: actions/checkout@v4
         with:
-          repository: Musaid-ai/osar-runtime
+          repository: Musaid-ai/osar-framework
           token: ${{ secrets.OSAR_REPO_TOKEN }}
           path: OSAR Runtime
 
