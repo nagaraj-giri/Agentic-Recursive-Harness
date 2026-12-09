@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"ARH main window: core IPC + events","local":true,"windows":["main"],"permissions":["core:default"]}}

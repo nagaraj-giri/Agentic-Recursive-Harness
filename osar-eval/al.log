@@ -1,9 +1,0 @@
-PASS mock spaces gone
-PASS projects nav removed
-PASS bell in right rail
-PASS reply while away raises an alert
-PASS tray shows 'Reply ready'
-PASS clicking alert opens the chat
-PASS no page errors
-
-7/7 passed

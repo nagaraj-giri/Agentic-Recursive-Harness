@@ -1,96 +1,96 @@
-# ARH — Agent Harness
+# ARH — Agentic Recursive Harness
 
-A Claude-Desktop-style desktop app for AI agents, built in **Rust** on **Tauri 2**, powered by
-**OSAR** (OneSpace Agent Runtime) — with **multiple providers and one unified memory**.
+An open-source, model-agnostic **AI Agent Harness & Terminal CLI** built in Rust on top of **[OSAR Runtime](../OSAR%20Runtime)**—synthesizing breakthroughs from **Microsoft FreeHand**, **Microsoft SkillOpt**, **Google RRSI (arXiv:2609.24972)**, **Google Harness² (arXiv:2610.14224)**, **Claude Code**, **OpenCode**, and **DeepSeek Harness**.
 
-Target capabilities (Claude Desktop + Qoder parity):
+---
 
-- Chat with streaming, provider/model switcher, approvals in the UI
-- **Proactive** agents (scheduled/event-triggered work)
-- **Browser use** and **computer use** tools (approval-gated)
-- **Artifacts** panel (live HTML preview, code, markdown, images)
-- **One unified memory** across every provider and agent (SQLite FTS; optional Cognee graph)
-- Sign in with your **Pro plans via OAuth** (or reuse signed-in CLIs, BYOK keys, local Ollama)
+## Design
 
-## Architecture
+> **Benchmark status:** ARH has not yet been scored on an external benchmark (Terminal-Bench, SWE-bench).
+> `arh bench` is a synthetic smoke test with a scripted provider, not evidence of task performance.
+> Compare harnesses only with the same model, on the same tasks, at the same attempt count.
 
-```
-┌────────────────────────── arh (Tauri 2, Rust) ──────────────────────────┐
-│  WebView2 UI (Claude-style chat · artifacts · memory · settings)        │
-│        │ Tauri commands + events (no HTTP needed for the UI)            │
-│  ArhHost ── embeds ──► OSAR Runtime (in-process)                        │
-│                        ├─ Agent gateway: plan → route → QA → deliver    │
-│                        ├─ LLM gateway: OAuth · CLI · BYOK · Ollama      │
-│                        ├─ Tool/MCP gateway: files · web · memory ·      │
-│                        │   browser · computer (added by ARH)            │
-│                        ├─ policy: default-deny · approvals · fencing    │
-│                        └─ osar.db: jobs · steps · memory · audit · usage│
-└──────────────────────────────────────────────────────────────────────────┘
-```
-
-- OSAR is **vendored** into `arh/vendor/osar` (original repo stays untouched) and extended with:
-  token streaming, OAuth provider auth, browser/computer tools, scheduler, typed artifacts.
-- The UI talks to the runtime through Tauri commands/events; OSAR's HTTP API stays available for
-  MCP/external clients.
-
-## Status
-
-- [x] OSAR capability evaluation — see [`osar-eval/REPORT.md`](osar-eval/REPORT.md)
-- [x] Vendored OSAR + fixes (Windows plugin stdio, streaming, Ollama think) — 15/15 engine tests
-- [x] **Faithful Gemini-prototype UI** (`arh-prototype.tsx` ported to React/Vite/Tailwind): Musaid
-      branding, 3-pane shell, sidebar nav, home greeting + prompt tabs, model/effort/approval pills,
-      AI chat with thinking traces, artifacts/scheduled/plugins/projects/tasks/sheets views.
-      Wired to real streaming chat + providers (5/5 faithful-UI E2E).
-- [x] **`arh-memory` engine** (local Rust, Supermemory-inspired): multi-tier nodes (fact/preference/
-      episode/profile/shared), temporal graph (`updates`/`extends`/`derives`, `isLatest`, history),
-      hybrid retrieval (FTS5 + embeddings + graph), profiles, decay/expiry, reinforcement, namespaces.
-- [x] **Neural embedder** (Ollama `nomic-embed-text`, offline hash fallback) — semantic recall verified
-      ("which city does Raj live in" → "based in Dubai"). 6/6 async unit tests.
-- [x] **Dreaming worker** — async LLM extraction of atomic facts/preferences after each chat, links
-      `updates`/`extends` relations, rebuilds the always-on profile. Verified: chat → extracted
-      "data engineer at Acme Corp" → profile updated (4/4 dream E2E).
-- [x] **Space guard** — task requests from Home (no Space) skip the LLM and offer an inline
-      "Move this chat to a Space" card (existing Space or + New space); the move re-links the chat and
-      replays the request there. Question-style messages ("how do I add a task…?") are not guarded.
-      11/11 `osar-eval/space_guard_e2e.py`, 2/2 unit tests.
-- [ ] Reasoning scaffolds (verify/reflect, tool-grounded math, effort routing)
-- [ ] Proactivity (scheduler, behavior-based suggestions, post-job reflection)
-- [ ] OAuth sign-in; artifact suite Phases B/C (Excalidraw, Perspective, OpenCalc, GenOffice); Yrs co-edit
-
-## Artifact suite (engines chosen by Raj)
-
-| Artifact | Engine | Status |
+| Idea | Source | How ARH implements it |
 |---|---|---|
-| Charts | Apache ECharts 5.6 (vendored `ui/vendor/echarts.min.js`) | **Phase A done** — `<name>.echarts.json` artifacts render live |
-| Design / AI slides | OpenDesign (Apache-2.0, `vendor/opendesign`) | **Phase A done** — `design.list`/`design.ref` tools + Designer agent; `<name>.slides.html` decks preview with keyboard/wheel nav |
-| Whiteboard | Excalidraw | Phase B |
-| Live dashboards | Perspective + ECharts | Phase B |
-| Sheets | OpenCalc (CasualOffice, Rust engine + WASM editor) | Phase C |
-| Docs | GenOffice Docs engine → OpenDoc later | Phase C |
-| Real .pptx editing | GenOffice Slides engine | Phase C |
-| Co-edit, comments, @agent | Yrs (Rust CRDT) + one comment store | Phase D |
+| **The harness decides the least** | Microsoft FreeHand (arXiv:2612.02442) | Frontier models get a purely descriptive runtime prompt (no workflow rules, ~150–200 words) and the **lean** tool profile: `shell.exec` + `context.prune` on Linux/macOS (plus read/edit/write on Windows). The model sets its own shell timeouts (up to 3600s) or runs jobs with `background: true`, prunes its own context, and sees a per-turn meter (context, tokens, cache share, cost, time). The turn cap (150) is a runaway guard, not a workflow budget, and hitting it is reported, never presented as done. |
+| **Presets are a crutch weaker models still need** | Microsoft FreeHand | Local/small models get the **core** profile (7 tools) and a short "how to work" checklist that only mentions tools actually offered. |
+| **Per-message cost** | ARH | Greetings and acknowledgements ("hi", "thanks") go out with a ~30-token prompt and no tool schemas; any work cue gets the full profile. Local thinking models run with reasoning off unless you opt in (see Tuning). |
+| **Skills as trainable parameters** | Microsoft SkillOpt (arXiv:2605.23904) | Bounded add/replace/delete edits to versioned skill files. An edit is promoted **only** on measured held-out pass rates of the frozen target model (`apply_validated_patch`), with at least 5 cases per side; rejected edits are remembered and never re-proposed. |
+| **Regularized self-improvement** | Google RRSI (arXiv:2609.24972) | Annealed edit budget, a leakage/overfit critic before any validation compute, a noise band (`max(0.05, 1/n)`) so rerun noise is never "improvement", a gain-dependent cost rule, and a within-band rule that only rewards real cost cuts. |
+| **Open-world verification** | Google Harness² (arXiv:2610.14224) | Detects the workspace's own checks (`cargo check`, `tsc`, `pytest`, `go test`) and describes them to the model. |
+| **Model & CLI portable** | OpenCode, DeepSeek Harness | Anthropic, OpenAI, Gemini, DeepSeek, Groq, xAI, OpenRouter, Ollama, LM Studio, vLLM, and CLI subscriptions (`claude-code`, `codex`, `gemini-cli`, `qwen-code`, `agy`) through one policy and audit trail in **OSAR Runtime**. In the TUI: `/provider` to connect, `/models` (Ctrl+P) to switch. |
 
-Artifact conventions are injected into the planner via `Host::context`; the Designer agent is
-seeded at startup. Agent-produced files in a job folder route by type in the Artifacts panel
-(`.echarts.json` → ECharts, `.slides.html` → deck viewer, `.html` → sandboxed preview, `.md` →
-markdown, `.svg` → image, else source).
+## Tuning
 
-## Layout
+| Variable | Effect |
+|---|---|
+| `ARH_TOOLS=lean\|core\|full` | Force a tool profile (default: lean for frontier models, core for local/small). Use for A/B runs. |
+| `ARH_MAX_TURNS=<n>` | Runaway guard (default 150 frontier / 60 other). |
+| `ARH_LOCAL_REASONING=low\|medium\|high` | Let local thinking models think on task turns (default off: unbounded thinking on a CPU can take minutes per turn). |
+| `ARH_LOCAL_CONTEXT=<tokens>` (or `OLLAMA_CONTEXT_LENGTH`) | Context window for local models (default 8192). ARH both budgets for it and requests it from Ollama (`num_ctx`), so long sessions don't silently lose the system prompt. |
+
+Measure what ARH sends per turn: `cargo test -p arh-harness --test prompt_budget -- --nocapture`.
+
+---
+
+## Clean 3-Layer Stack
 
 ```
-arh/
-  src-tauri/      Tauri app crate (Rust)
-  ui/             WebView frontend (HTML/CSS/JS, no build step)
-  vendor/osar/    vendored OSAR workspace (extended by ARH)
-  osar-eval/      evaluation evidence: REPORT.md, live_test.py, plugin_probe.py, home/
+┌──────────────────────────────────────────────────────────────────────┐
+│  APP LAYER      Musaid Coworker (Desktop UI)  │  arh CLI (Terminal)  │
+└───────────────────────────────┬──────────────────────────────────────┘
+                                ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│  HARNESS LAYER  Agentic Recursive Harness (ARH) — THIS REPO          │
+│  • Unified Agent Loop (native + prompted tools, parallel reads)      │
+│  • FreeHand Context Engine (adaptive mode, meter, scratchpad, prune) │
+│  • Workspace Coding Tools (`shell.exec`, `code.read/edit/search`)    │
+│  • RRSI + SkillOpt Self-Evolving `SkillStore` & Harness² Probes      │
+│  • Local Temporal Knowledge Graph (`arh-memory`: FTS5 + embeddings)  │
+│  • Eval Suites, Ablation Benchmarks & DREAM-RSI Replay (`arh-eval`)  │
+└───────────────────────────────┬──────────────────────────────────────┘
+                                ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│  RUNTIME LAYER  OSAR Runtime (sibling checkout: `../OSAR Runtime`)   │
+│  LLM Gateway (streaming + prompt cache + 429 Retry-After) · Policy   │
+│  Tool/MCP Gateway · osar-sandbox · Supervised Plugins · SQLite/OTel  │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
-## Build (this PC)
+## Workspace Crates
 
-```bat
-set PATH=%LOCALAPPDATA%\Temp\WinGet\BrechtSanders.WinLibs.POSIX.UCRT.16.2.0-14.0.0-r3\extracted\mingw64\bin;%USERPROFILE%\.cargo\bin;%PATH%
-cd src-tauri && cargo build
+| Crate | Purpose |
+|---|---|
+| `arh-core` | Headless traits (`EventSink`, `NullSink`, `SpaceStore`) for CLI, desktop, and cloud runners |
+| `arh-memory` | Local-first temporal knowledge graph on SQLite (FTS5 + Ollama neural embeddings + `updates`/`extends`/`derives` edges) |
+| `arh-harness` | Unified tool loop (`run_tool_loop`), FreeHand adaptive mode & meter, `workspace_tools`, `skill_opt` (SkillOpt + RRSI + Harness²), prompted tool protocol, Code Mode wiring |
+| `arh-eval` | Deterministic + LLM-as-judge eval runner, DREAM-RSI offline replay (`replay.rs`), and 5-pillar reproducible ablation benchmark suite (`bench.rs`) |
+| `arh-cli` | The `arh` terminal binary (`arh`, `arh run`, `arh bench`, `arh skills`, `arh eval`, `arh replay`, `arh memory`, `arh doctor`) |
+
+## Quick Start
+
+Checkout `OSAR Runtime` as a sibling folder alongside `Agentic Recursive Harness`:
+
+```
+app/
+  OSAR Runtime/
+  Agentic Recursive Harness/
 ```
 
-See `osar-eval/REPORT.md` for the full evaluation, known OSAR bugs (Windows plugin stdio, policy
-test portability, thinking-model handling) and the gap list ARH closes.
+Run tests and the synthetic smoke benchmark:
+
+```bash
+cargo test --workspace
+cargo run -p arh-cli -- bench
+cargo run -p arh-cli -- doctor
+cargo run -p arh-cli -- skills list
+cargo run -p arh-cli --            # interactive terminal REPL
+cargo run -p arh-cli -- run "Audit this repo and fix any warnings"
+```
+
+> **Windows (GNU toolchain):** Because folder names contain spaces, set a spaceless target directory:
+> `$env:CARGO_TARGET_DIR = "$env:USERPROFILE\.cargo-targets\arh"`
+
+## License
+
+Apache-2.0

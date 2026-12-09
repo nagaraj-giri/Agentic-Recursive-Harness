@@ -1,26 +1,9 @@
-# build output
-target/
-node_modules/
-dist/
-*.exe
-*.pdb
-# local data, secrets, runtime state
+/target
+Cargo.lock
+*.log
 *.db
-*.db-shm
 *.db-wal
-*.sqlite
-*.key
-*.pem
+*.db-shm
 .env
-.env.*
-osar-eval/home/
-**/token
-# editor / OS
-.vscode/
-.idea/
-Thumbs.db
 .DS_Store
-
-# python caches
-__pycache__/
-*.pyc
+Thumbs.db
