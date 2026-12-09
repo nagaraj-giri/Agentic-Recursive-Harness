@@ -17,8 +17,9 @@ name = "arh"
 path = "src/cli/main.rs"
 
 [features]
-default = []
-# Optional durable persistence. Without it, all runtime state and memory live in-process.
+# Durable persistence is on by default (embedded SQLite — still zero setup for users).
+# Build with --no-default-features for a pure in-memory binary.
+default = ["sqlite"]
 sqlite = ["dep:rusqlite"]
 
 [dependencies]

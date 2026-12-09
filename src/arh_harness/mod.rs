@@ -65,13 +65,15 @@ pub struct Harness {
 
 impl Harness {
     /// Boot a standalone ARH Harness backed by OSAR Runtime, `arh-memory`, `osar-sandbox`,
-    /// workspace coding tools, and RRSI-governed `SkillStore`. State is in-memory; use
-    /// [`Harness::boot_with`] with `persist = true` (and the `sqlite` feature) for durable state.
+    /// workspace coding tools, and RRSI-governed `SkillStore`. State persists by default
+    /// (embedded SQLite); use [`Harness::boot_with`] with `persist = false` for an
+    /// in-memory session.
     pub async fn boot(data_dir: PathBuf, background: bool) -> Result<Arc<Self>> {
-        Self::boot_with(data_dir, background, false).await
+        Self::boot_with(data_dir, background, true).await
     }
 
-    /// Boot with an explicit persistence choice. `persist` requires the `sqlite` cargo feature.
+    /// Boot with an explicit persistence choice. Without the `sqlite` cargo feature,
+    /// `persist = true` gracefully falls back to in-memory state.
     pub async fn boot_with(data_dir: PathBuf, background: bool, persist: bool) -> Result<Arc<Self>> {
         std::fs::create_dir_all(&data_dir)?;
         let embedder: Box<dyn crate::arh_memory::Embedder> =
@@ -84,10 +86,9 @@ impl Harness {
             }
             #[cfg(not(feature = "sqlite"))]
             {
-                let _ = embedder;
-                return Err(crate::osar_core::Error::Invalid(
-                    "durable persistence requires building with --features sqlite".into(),
-                ));
+                eprintln!("arh: built without the sqlite feature; memory stays in-memory for this session");
+                crate::arh_memory::MemoryEngine::in_memory_with_embedder(embedder)
+                    .map_err(|e| crate::osar_core::Error::Internal(format!("arh-memory init: {e}")))?
             }
         } else {
             crate::arh_memory::MemoryEngine::in_memory_with_embedder(embedder)

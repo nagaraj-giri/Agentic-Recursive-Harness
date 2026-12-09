@@ -55,13 +55,16 @@ impl From<ModeArg> for HarnessMode {
     about = "Agentic Recursive Harness (ARH) — FreeHand + RRSI + SkillOpt + Code Mode terminal CLI on OSAR Runtime"
 )]
 struct Cli {
-    /// Data directory for skills, prefs, and replay worlds — and, with --persist, durable state (default: OS data dir/arh)
+    /// Data directory for durable state, memory graph, skills, and replay worlds (default: OS data dir/arh)
     #[arg(long, env = "ARH_HOME", global = true)]
     data_dir: Option<PathBuf>,
 
-    /// Persist runtime state and memory to SQLite in the data directory (requires a build with --features sqlite).
-    /// Default: everything lives in-memory for the session — zero database setup.
+    /// Run with in-memory state only: nothing is kept after exit (default: state persists automatically)
     #[arg(long, global = true)]
+    no_persist: bool,
+
+    /// Deprecated no-op: persistence is on by default. Kept so older commands keep working.
+    #[arg(long, global = true, hide = true)]
     persist: bool,
 
     /// Working directory for file, shell, and Code Mode operations (default: current directory)
@@ -154,7 +157,7 @@ enum Cmd {
         #[arg(long, env = "ARH_SERVER_TOKEN")]
         token: Option<String>,
     },
-    /// Run a closed-loop RRSI + SkillOpt self-improvement cycle over recent jobs (kept across runs with --persist)
+    /// Run a closed-loop RRSI + SkillOpt self-improvement cycle over recent jobs (kept across runs by default)
     Optimize {
         /// Preview candidate patch & RRSI critic score without modifying SkillStore
         #[arg(long)]
@@ -772,7 +775,7 @@ async fn main() {
     }
 
     let bg = matches!(cli.cmd, Some(Cmd::Eval { cmd: EvalCmd::Run { .. } }));
-    let h = match Harness::boot_with(dir.clone(), bg, cli.persist).await {
+    let h = match Harness::boot_with(dir.clone(), bg, !cli.no_persist).await {
         Ok(h) => h,
         Err(e) => {
             eprintln!("arh: failed to boot harness: {e}");
@@ -1210,8 +1213,9 @@ async fn main() {
                     probes.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
                 }
             );
-            println!("ok   runtime state: {} ({})", h.rt.store.kind(), if cli.persist { "durable" } else { "in-memory, use --persist to keep state across runs" });
-            println!("ok   memory engine: arh-memory ({} + temporal graph)", if cli.persist { "SQLite FTS5" } else { "in-memory hybrid search" });
+            let durable = h.rt.store.kind() == "sqlite";
+            println!("ok   runtime state: {} ({})", h.rt.store.kind(), if durable { "durable — survives restarts" } else { "in-memory for this session" });
+            println!("ok   memory engine: arh-memory ({} + temporal graph)", if durable { "SQLite FTS5" } else { "in-memory hybrid search" });
             println!("ok   code mode sandbox: osar-sandbox (Boa JS/TS VM)");
         }
     }

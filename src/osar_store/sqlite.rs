@@ -427,8 +427,8 @@ mod tests {
         assert!(s.save_agent(&Agent { id: "a3".into(), name: "builder".into(), ..Default::default() }).is_err());
         s.audit("user:raj", "agent.create", "a1", &json!({})).unwrap(); s.audit("agent:a1", "tool.call", "tasks.create", &json!({"x":1})).unwrap();
         assert_eq!(s.verify_audit().unwrap(), (true, 2));
-        s.remember(Some("a1"), "Raj prefers AED pricing", "chat").unwrap();
-        assert_eq!(s.recall(Some("a1"), "pricing currency AED", 5).unwrap().len(), 1);
+        s.remember_scoped(Some("a1"), None, None, "Raj prefers AED pricing", "chat", None, None).unwrap();
+        assert_eq!(s.recall_hybrid(Some("a1"), None, None, "pricing currency AED", None, 5).unwrap().len(), 1);
         s.record_usage(&UsageRow { gateway: "llm".into(), user_id: "raj".into(), agent_id: Some("a1".into()), provider: "openai".into(), model: "gpt-4o".into(), cost_aed: 0.5, ok: true, ..Default::default() }).unwrap();
         assert!((s.spend_aed("agent_id", "a1", 0) - 0.5).abs() < 1e-9);
         assert_eq!(s.usage_by("agent", 0, i64::MAX).unwrap()[0]["calls"], 1);

@@ -23,7 +23,7 @@ pub trait StoreBackend: Send + Sync {
     async fn verify_audit(&self) -> Result<(bool, i64)>;
 }
 
-/// Local backend wrapping [`Store`] (in-memory by default, SQLite with the `sqlite` feature).
+/// Local backend wrapping [`Store`] (durable SQLite by default, in-memory on request/fallback).
 pub struct SqliteBackend(pub Arc<Store>);
 
 #[async_trait]

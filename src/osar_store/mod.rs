@@ -1,14 +1,13 @@
 //! # osar-store — runtime state storage
-//! In-memory by default (zero setup, no database). Build with `--features sqlite`
-//! and open a path to persist state durably; the API is identical either way.
+//! Durable by default via embedded SQLite (zero setup — no database server or config).
+//! `Store::memory()` gives an in-process store; builds without the `sqlite` feature
+//! fall back to it automatically. The API is identical either way.
 pub mod backend;
 mod mem;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 
 use crate::osar_core::{Agent, Job, JobStatus, Result};
-#[cfg(not(feature = "sqlite"))]
-use crate::osar_core::Error;
 use crate::osar_telemetry::{SpanData, SpanSink};
 use serde_json::Value;
 use std::path::Path;
@@ -80,12 +79,17 @@ macro_rules! fwd {
 impl Store {
     /// In-process store — the zero-config default. State lives until the process exits.
     pub fn memory() -> Result<Self> { Ok(Self { inner: Inner::Mem(mem::MemStore::new()) }) }
-    /// Durable store at `path`. Requires the `sqlite` cargo feature.
+    /// Durable store at `path` (embedded SQLite). Without the `sqlite` cargo feature,
+    /// falls back to an in-memory store with a warning so the app still runs everywhere.
     pub fn open(path: &Path) -> Result<Self> {
         #[cfg(feature = "sqlite")]
         { Ok(Self { inner: Inner::Sql(sqlite::SqlStore::open(path)?) }) }
         #[cfg(not(feature = "sqlite"))]
-        { let _ = path; Err(Error::Invalid("durable persistence requires building with --features sqlite".into())) }
+        {
+            let _ = path;
+            eprintln!("osar: built without the sqlite feature; state stays in-memory for this session");
+            Self::memory()
+        }
     }
     pub fn kind(&self) -> &'static str {
         match &self.inner { Inner::Mem(_) => "memory", #[cfg(feature = "sqlite")] Inner::Sql(_) => "sqlite" }
@@ -198,11 +202,11 @@ mod tests {
         assert_eq!(s.recall(None, "hello memory", 5).unwrap().len(), 1);
     }
     #[test]
-    fn open_without_sqlite_feature_is_a_clear_error() {
+    fn open_without_sqlite_feature_falls_back_to_memory() {
         #[cfg(not(feature = "sqlite"))]
         {
-            let err = Store::open(std::path::Path::new("unused.db")).err().unwrap();
-            assert!(err.to_string().contains("--features sqlite"), "{err}");
+            let s = Store::open(std::path::Path::new("unused.db")).unwrap();
+            assert_eq!(s.kind(), "memory");
         }
     }
 }

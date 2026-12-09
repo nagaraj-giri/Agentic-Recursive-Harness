@@ -7,8 +7,9 @@
 //! - **Lifecycle**: facts persist until updated, preferences strengthen with repetition, episodes decay,
 //!   time-based expiry, noise filtering.
 //!
-//! Storage is in-memory by default; build with `--features sqlite` and [`MemoryEngine::open`] for a
-//! durable FTS5-backed graph. Embeddings: neural by default (Ollama `nomic-embed-text`, with its
+//! Storage is durable by default ([`MemoryEngine::open`], embedded SQLite FTS5 — on via the
+//! default `sqlite` cargo feature); [`MemoryEngine::in_memory`] gives a session-only graph.
+//! Embeddings: neural by default (Ollama `nomic-embed-text`, with its
 //! query/document prefixes), every vector tagged with the model that produced it. When Ollama is
 //! offline the engine falls back to deterministic feature hashing, compares mixed vectors lexically,
 //! and `reembed_stale` upgrades them once the neural model is back.

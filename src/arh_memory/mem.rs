@@ -1,5 +1,6 @@
-//! Default in-memory temporal graph: same lifecycle and retrieval semantics as the SQLite backend,
-//! with keyword matching in place of FTS5. No database, no dependencies.
+//! In-memory temporal graph: same lifecycle and retrieval semantics as the SQLite backend,
+//! with keyword matching in place of FTS5. Used for `--no-persist` sessions and as the
+//! fallback in builds without the `sqlite` feature. No database, no dependencies.
 
 use super::{EdgeKind, Embedding, Graph, Kind, Node, Result};
 use std::collections::HashMap;

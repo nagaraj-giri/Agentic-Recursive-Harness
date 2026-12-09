@@ -4,8 +4,10 @@
 //! self-learning, skill optimization, evaluation) on the integrated OSAR runtime
 //! (LLM providers, memory, tools, policies, sandbox, execution).
 //!
-//! Storage is in-memory by default. Enable the `sqlite` feature for optional
-//! durable persistence — no database setup is ever required.
+//! Storage persists by default via embedded SQLite (the default `sqlite` feature) —
+//! still zero setup: no database server, install or configuration. Use `--no-persist`
+//! for a session-only in-memory run, or build with `--no-default-features` for a
+//! pure in-memory binary.
 
 pub mod arh_core;
 pub mod arh_eval;

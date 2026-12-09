@@ -7,8 +7,8 @@
 //!            ─► run phases: requirements → work → QA (fail → back to work, max 2) → deliver
 //!            ─► reply where the request started, tag the user
 //! ```
-//! State is in-memory by default; with `Config::persist` (and the `sqlite` cargo feature) jobs are
-//! durable in SQLite and a restart resumes them. Approvals and questions pause a job until
+//! Jobs are durable by default (embedded SQLite): a restart resumes them. Set `Config::persist`
+//! false for an in-memory session. Approvals and questions pause a job until
 //! the user answers. Agents hand work to each other through the inbox with a loop guard.
 pub mod compact;
 pub mod graph;
@@ -50,15 +50,15 @@ pub struct Config {
     pub autodetect_providers: bool,
     /// Process the inbox and resume unfinished jobs in the background.
     pub background: bool,
-    /// Persist state to `data_dir/osar.db` (requires the `sqlite` cargo feature).
-    /// Default false: all runtime state lives in-memory for the process lifetime.
+    /// Persist state to `data_dir/osar.db` (embedded SQLite, on by default).
+    /// Set false for an in-memory session; builds without the `sqlite` feature fall back to memory.
     pub persist: bool,
 }
 impl Default for Config {
     fn default() -> Self {
         Self { data_dir: dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("osar"), max_qa_loops: 2, max_hops: 3, max_turns_per_phase: 16,
             compaction_threshold_tokens: 48_000, max_inline_tool_chars: 8_000,
-            otlp_endpoint: std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok(), service_name: "osar".into(), autodetect_providers: true, background: true, persist: false }
+            otlp_endpoint: std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok(), service_name: "osar".into(), autodetect_providers: true, background: true, persist: true }
     }
 }
 

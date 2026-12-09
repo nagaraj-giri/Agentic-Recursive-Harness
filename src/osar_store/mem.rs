@@ -1,5 +1,5 @@
-//! Default in-memory backend: same semantics as the SQLite store, no database, no dependencies.
-//! State lives for the process lifetime; enable the `sqlite` feature for durable persistence.
+//! In-memory backend: same semantics as the SQLite store, no database, no dependencies.
+//! Used for `--no-persist` sessions and as the fallback in builds without the `sqlite` feature.
 
 use super::{cosine, UsageRow, PRICES};
 use crate::osar_core::{new_id, now_ms, Agent, Error, Job, Result};

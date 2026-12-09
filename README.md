@@ -8,7 +8,7 @@ can read code, run commands, edit files and verify its own work.
 Its design follows recent harness research: **Microsoft FreeHand** (the best harness for a frontier
 model decides the least), **Microsoft SkillOpt** (skills as trainable parameters behind a validation
 gate) and **Google RRSI / Harness²** (regularized, overfitting-resistant self-improvement).
-ARH is **one standalone Cargo package**: the full **OSAR runtime** (LLM gateway, tool/policy gateway, audit log, telemetry, memory and sandbox) is integrated as internal modules. No private repository, sibling checkout, workspace setup or database is needed — clone, build, run. State lives **in-memory by default**; optional SQLite persistence is one feature flag away.
+ARH is **one standalone Cargo package**: the full **OSAR runtime** (LLM gateway, tool/policy gateway, audit log, telemetry, memory and sandbox) is integrated as internal modules. No private repository, sibling checkout, workspace setup or database is needed — clone, build, run. State **persists automatically** in embedded SQLite (still zero setup — no database server or configuration); `--no-persist` gives a session-only in-memory run.
 
 > **Status: alpha.** ARH has **not yet been scored on an external benchmark** (Terminal-Bench,
 > SWE-bench). `arh bench` (default suite) is a synthetic smoke test with a scripted provider, not
@@ -52,9 +52,9 @@ ARH is **one standalone Cargo package**: the full **OSAR runtime** (LLM gateway,
 | **Self-improving skills** | Versioned skill files edited in bounded steps. An edit is promoted **only** on measured held-out results, past a noise band and a cost rule; rejected edits are remembered. See [below](#self-improvement-skillopt--rrsi). |
 | **Any provider** | Anthropic, OpenAI, Gemini, DeepSeek, Groq, xAI, Mistral, OpenRouter, Together, Fireworks, Ollama (local and cloud), LM Studio, llama.cpp, vLLM and more, plus subscription CLIs. One policy and audit trail for all of them. |
 | **Terminal UI** | Full-screen TUI with `/provider` connect flow and `/models` switcher (Ctrl+P), tabs, git-worktree team mode, plan mode, undo/redo with workspace snapshots, approvals, sessions, skins, and Markdown/diff/Mermaid rendering. |
-| **Observability** | Every LLM call and tool call is recorded with tokens, cost and latency in the runtime store (in-memory by default, SQLite with `--persist`) with a tamper-evident audit chain; OpenTelemetry export via OSAR. |
-| **Local memory** | Temporal knowledge graph (hybrid keyword + optional Ollama embeddings) for facts and preferences — in-memory by default, durable SQLite FTS5 with `--persist`. |
-| **Zero-setup storage** | No database to install or configure. Add `--features sqlite` at build time and `--persist` at run time only if you want state to survive restarts. |
+| **Observability** | Every LLM call and tool call is recorded with tokens, cost and latency in the runtime store (durable embedded SQLite by default) with a tamper-evident audit chain; OpenTelemetry export via OSAR. |
+| **Local memory** | Temporal knowledge graph (hybrid keyword + optional Ollama embeddings) for facts and preferences — durable SQLite FTS5 by default, remembered across restarts. |
+| **Zero-setup storage** | No database to install or configure — SQLite is embedded in the binary and state persists automatically. Use `--no-persist` for a forget-on-exit session, or build with `--no-default-features` for a pure in-memory binary. |
 | **Headless mode** | `arh serve` exposes an HTTP + SSE API; `arh attach` connects a thin terminal client to it. |
 
 ## How a turn works
@@ -78,7 +78,7 @@ ARH is **one standalone Cargo package**: the full **OSAR runtime** (LLM gateway,
      │                     context.prune · malformed-call recovery · turn guard)
      ▼
  ⑤ record  tokens, cost, latency, spans, audit entry  →  runtime store
-           (in-memory by default · osar.db with --persist + sqlite feature)
+           (osar.db by default · RAM-only with --no-persist)
 ```
 
 ## Architecture
@@ -98,7 +98,7 @@ ARH is **one standalone Cargo package**: the full **OSAR runtime** (LLM gateway,
 │  RUNTIME LAYER    OSAR runtime (integrated modules, same package)    │
 │  LLM gateway (streaming, caching, retries, budgets) · tool & MCP     │
 │  gateway · policy & approvals · sandbox · store · telemetry          │
-│  storage: in-memory (default) · optional SQLite (feature `sqlite`)   │
+│  storage: embedded SQLite (default) · in-memory via --no-persist     │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -108,7 +108,7 @@ One package (`arh`), one binary. The former crates are now internal modules:
 |---|---|
 | `arh_core` | Headless traits shared by CLI, desktop and cloud runners |
 | `arh_harness` | The agent loop (`run_tool_loop`), tool profiles and per-message routing, FreeHand/structured prompts and meter, workspace tools, shell sessions, snapshots and worktrees, SkillOpt/RRSI skill store and optimizer |
-| `arh_memory` | Local temporal knowledge graph (hybrid keyword/vector retrieval + typed edges; SQLite FTS5 with the `sqlite` feature) |
+| `arh_memory` | Local temporal knowledge graph (hybrid keyword/vector retrieval + typed edges; durable SQLite FTS5 by default, in-memory variant for `--no-persist`) |
 | `arh_eval` | Eval suites, `real` task benchmark runner, replay worlds, synthetic smoke benchmark |
 | `osar_*` | The integrated OSAR runtime: core types, LLM gateway, tools/MCP, policy, sandbox, store, telemetry, memory, job runtime |
 | `src/cli` | The `arh` binary: TUI, REPL, one-shot runs and all subcommands |
@@ -170,21 +170,25 @@ cargo run -- run "hi"     # one-shot
 If Windows says "Access is denied" while replacing `arh.exe`, close running `arh` sessions first.
 **Uninstall:** `cargo uninstall arh`, then delete the data folder shown by `arh doctor`.
 
-#### Storage: in-memory by default, SQLite optional
+#### Storage: automatic persistence, zero setup
 
-Out of the box ARH keeps runtime state and the memory graph **in-memory** — there is no database
-to install, configure or migrate, and `arh` starts instantly. Skills, terminal preferences and
-replay worlds are plain files in the data directory either way.
+SQLite is **embedded in the binary** — there is no database server to install, configure or
+migrate. On first run ARH creates `osar.db` (runtime state) and `memory.db` (memory graph) in the
+data directory, and everything you do is remembered across restarts: jobs resume, facts and
+preferences survive, provider setup sticks. Skills, terminal preferences and replay worlds are
+plain files in the same directory.
 
-To keep state across restarts, build with the optional `sqlite` feature and pass `--persist`:
+Want a forget-on-exit session (nothing kept, e.g. for a quick demo or a shared machine)?
 
 ```bash
-cargo install --path . --features sqlite   # or: cargo build --release --features sqlite
-arh --persist                              # state + memory now live in <data-dir>/osar.db and memory.db
+arh --no-persist        # state + memory live in RAM only for this session
 ```
 
-Without the feature, `--persist` exits with a clear error telling you to rebuild. The default
-build has no SQLite dependency at all.
+Want a binary with no SQLite at all (smaller, pure Rust)?
+
+```bash
+cargo build --release --no-default-features   # persistence falls back to in-memory automatically
+```
 
 > Prebuilt binaries are not published yet. If your toolchain trips over the spaces in the folder
 > names, set a spaceless target dir: `export CARGO_TARGET_DIR=~/.cargo-targets/arh`
@@ -254,7 +258,7 @@ Tips: say what "done" means (`...and the tests pass`), name files when you know 
 | `arh serve` · `arh attach <url>` | Headless HTTP + SSE server, and a terminal client for it |
 | `arh skin [name] [--pin] [--calm true\|false]` | Terminal colour themes and Calm Mode |
 
-**Global flags:** `--provider <id>` · `--model <name>` · `--mode auto|freehand|structured` · `-C/--workdir <dir>` · `--data-dir <dir>` (`ARH_HOME`) · `--user <id>` · `--plain` · `--persist` (durable SQLite state; requires a build with `--features sqlite`).
+**Global flags:** `--provider <id>` · `--model <name>` · `--mode auto|freehand|structured` · `-C/--workdir <dir>` · `--data-dir <dir>` (`ARH_HOME`) · `--user <id>` · `--plain` · `--no-persist` (session-only in-memory state; persistence is on by default).
 
 ### Terminal UI: slash commands
 
@@ -321,7 +325,7 @@ Skills are short, versioned Markdown rule sets injected into the prompt when a t
 | `ARH_MAX_TURNS=<n>` | Runaway guard (default 150 frontier / 60 other). |
 | `ARH_LOCAL_REASONING=low\|medium\|high` | Let local thinking models think on task turns (default off). |
 | `ARH_LOCAL_CONTEXT=<tokens>` (or `OLLAMA_CONTEXT_LENGTH`) | Local context window (default 8192). ARH budgets for it and requests it from Ollama. |
-| `ARH_HOME` | Data directory (skills, prefs, replay worlds; with `--persist` also the SQLite state and memory graph). |
+| `ARH_HOME` | Data directory (SQLite state, memory graph, skills, prefs, replay worlds). |
 | `ARH_GIT` | Path to `git` if it is not on `PATH`. |
 
 See what ARH sends per turn on each route:
