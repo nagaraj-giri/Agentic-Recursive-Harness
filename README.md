@@ -22,7 +22,7 @@ ARH runs on **OSAR Runtime**, which provides the LLM gateway, tool/policy gatewa
 - [Features](#features)
 - [How a turn works](#how-a-turn-works)
 - [Architecture](#architecture)
-- [Install and quick start](#install-and-quick-start)
+- [Get started](#get-started) (install, connect a model, types of instructions, ways to run)
 - [Commands](#commands)
 - [Providers and models](#providers-and-models)
 - [Self-improvement (SkillOpt + RRSI)](#self-improvement-skillopt--rrsi)
@@ -102,35 +102,113 @@ ARH runs on **OSAR Runtime**, which provides the LLM gateway, tool/policy gatewa
 | `arh-eval` | Eval suites, `real` task benchmark runner, replay worlds, synthetic smoke benchmark |
 | `arh-cli` | The `arh` binary: TUI, REPL, one-shot runs and all subcommands |
 
-## Install and quick start
+## Get started
 
-**Requirements:** Rust (stable), Git, and the OSAR Runtime repository checked out **next to** this one:
+### 1. Prerequisites
+
+| Need | Windows | macOS | Linux |
+|---|---|---|---|
+| Rust 1.82+ | [rustup-init.exe](https://rustup.rs) | `curl https://sh.rustup.rs -sSf \| sh` | `curl https://sh.rustup.rs -sSf \| sh` |
+| C/C++ build tools | Visual Studio Build Tools, workload "Desktop development with C++" | `xcode-select --install` | `sudo apt install build-essential pkg-config` (or your distro's equivalent) |
+| Git | [git-scm.com](https://git-scm.com) | included with Xcode tools | `sudo apt install git` |
+| A model (any one) | an API key, [Ollama](https://ollama.com), or a vendor CLI you already use (Claude Code, Codex, Gemini CLI, Qwen Code) | same | same |
+
+### 2. Install
+
+ARH builds against **OSAR Runtime**, which must sit in a folder named `OSAR Runtime` **next to** this repo:
 
 ```
 app/
-  OSAR Runtime/                 ← https://github.com/Musaid-ai/osar-framework
+  OSAR Runtime/                 ← github.com/Musaid-ai/osar-framework
   Agentic Recursive Harness/    ← this repo
 ```
 
-```bash
-cargo install --path crates/arh-cli      # installs the `arh` binary
-arh                                       # open the terminal UI
-```
-
-First run inside the TUI:
-
-1. `/provider` → pick a provider → choose how to sign in (API key, an env var it found, your existing CLI subscription login, or a local server).
-2. `/models` (or **Ctrl+P**) → pick a model from the providers you connected.
-3. Type a task, e.g. `fix the failing test in src/lib.rs`.
-
-One-shot, no TUI:
+**Option A: install from source (recommended).** Puts `arh` on your PATH (`~/.cargo/bin`).
 
 ```bash
-arh --provider ollama --model qwen3:8b run "add a README section on configuration"
+# macOS / Linux
+mkdir -p ~/app && cd ~/app
+git clone https://github.com/Musaid-ai/osar-framework.git "OSAR Runtime"
+git clone https://github.com/nagaraj-giri/Agentic-Recursive-Harness.git "Agentic Recursive Harness"
+cd "Agentic Recursive Harness"
+cargo install --path crates/arh-cli
+arh doctor
 ```
 
-> **Windows:** folder names contain spaces; if your toolchain complains, set
-> `$env:CARGO_TARGET_DIR = "$env:USERPROFILE\.cargo-targets\arh"`.
+```powershell
+# Windows (PowerShell)
+mkdir $HOME\app; cd $HOME\app
+git clone https://github.com/Musaid-ai/osar-framework.git "OSAR Runtime"
+git clone https://github.com/nagaraj-giri/Agentic-Recursive-Harness.git "Agentic Recursive Harness"
+cd "Agentic Recursive Harness"
+cargo install --path crates/arh-cli
+arh doctor
+```
+
+**Option B: build without installing.** The binary lands in `target/release/arh` (`arh.exe` on Windows).
+
+```bash
+cargo build --release -p arh-cli
+./target/release/arh doctor
+```
+
+**Option C: run straight from the source tree** (slower start, good while developing ARH itself).
+
+```bash
+cargo run -p arh-cli --              # terminal UI
+cargo run -p arh-cli -- run "hi"     # one-shot
+```
+
+**Update:** `git pull` in both folders, then `cargo install --path crates/arh-cli --force`.
+If Windows says "Access is denied" while replacing `arh.exe`, close running `arh` sessions first.
+**Uninstall:** `cargo uninstall arh-cli`, then delete the data folder shown by `arh doctor`.
+
+> Prebuilt binaries are not published yet. If your toolchain trips over the spaces in the folder
+> names, set a spaceless target dir: `export CARGO_TARGET_DIR=~/.cargo-targets/arh`
+> (PowerShell: `$env:CARGO_TARGET_DIR = "$env:USERPROFILE\.cargo-targets\arh"`).
+
+### 3. Connect a model
+
+Pick whichever you have. In the TUI, `/provider` walks you through all three.
+
+| You have | Do this |
+|---|---|
+| **An API key** (Anthropic, OpenAI, Gemini, OpenRouter, DeepSeek, Groq, …) | `arh` → `/provider` → choose the provider → **API key** → paste. Or set the usual env var (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) and pick **Use $VAR**. CLI: `arh providers setup openai --key sk-...` |
+| **A local model** | Install [Ollama](https://ollama.com), run `ollama pull qwen3:8b`; ARH finds it automatically. CLI: `arh providers use ollama qwen3:8b` |
+| **A subscription CLI** (Claude Pro/Max, ChatGPT Plus/Pro, Google account) | Install and sign in to that vendor's CLI (`claude`, `codex`, `gemini`), then `/provider` → the vendor → **subscription**. ARH reuses that login. |
+
+Then pick the model: `/models` or **Ctrl+P**. `arh doctor` confirms what is selected.
+
+### 4. Give it instructions
+
+ARH reads each message and decides how much machinery it needs. You can steer it with these forms:
+
+| Type of instruction | Example | What ARH does |
+|---|---|---|
+| **Chat / acknowledgement** | `hi` · `thanks, that's great` | Answers directly with a tiny prompt and no tools (fast, near-zero cost). |
+| **Question about the code** | `where is the retry logic?` · `explain src/lib.rs` | Searches and reads files, then answers with file/line references. |
+| **Change request** | `rename parse_cfg to parse_config everywhere` | Reads, edits with exact diffs, then runs the project's build/tests to prove it works. |
+| **Run and fix** | `run the tests and fix what fails` | Runs commands (long ones in the background), reads output, iterates until green or blocked. |
+| **Goal (keeps going)** | `/goal make cargo clippy pass with no warnings` | Works autonomously until the workspace checks pass. |
+| **Plan first (read-only)** | `/plan migrate the store from JSON to SQLite` | Inspects only; no writes or commands, and returns a step-by-step plan. |
+| **With file context** | `review @src/loop.rs for race conditions` | Attaches the file to your message (type `@` to pick). |
+| **Side question** | `/btw what does "idempotent" mean?` | Answers outside the main conversation, so the task context stays clean. |
+| **Big task, split up** | `/prd docs/spec.md` then `/next` | Breaks a spec into dependency-ordered tasks and works through them. |
+| **Parallel team** | `/teamwork add OAuth login` | Architect, Builder and Reviewer tabs, each in its own git worktree. |
+
+Tips: say what "done" means (`...and the tests pass`), name files when you know them, and use
+`/undo` if a turn went the wrong way. Actions that need approval pause until you press **Ctrl+Y** (approve) or **Ctrl+N** (deny).
+
+### 5. Ways to run ARH
+
+| Mode | Command | Use it for |
+|---|---|---|
+| Terminal UI | `arh` | Day-to-day work: tabs, approvals, model picker, undo |
+| Plain REPL | `arh --plain` | Basic terminals, screen readers, logging a session |
+| One-shot | `arh run "<task>"` | Scripts and CI: prints the answer, exit code 0 on success, 1 on error |
+| Headless server | `arh serve` + `arh attach http://127.0.0.1:4096` | Run on one machine, drive it from another terminal |
+| Different folder | `arh -C path/to/repo run "<task>"` | Work on a repo without `cd` |
+| Benchmarks | `arh bench --suite real --file tasks.jsonl` | Measure pass rate, cost and latency on your own tasks |
 
 ## Commands
 
