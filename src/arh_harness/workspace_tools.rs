@@ -102,29 +102,6 @@ fn quick_diagnostic(path: &Path, content: &str) -> Option<String> {
     }
 }
 
-fn walk_files(root: &Path, out: &mut Vec<PathBuf>, max_files: usize) {
-    if out.len() >= max_files {
-        return;
-    }
-    let Ok(rd) = std::fs::read_dir(root) else { return };
-    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    entries.sort();
-    for p in entries {
-        if out.len() >= max_files {
-            break;
-        }
-        if p.is_dir() {
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if SKIP_DIRS.contains(&name) {
-                continue;
-            }
-            walk_files(&p, out, max_files);
-        } else if p.is_file() {
-            out.push(p);
-        }
-    }
-}
-
 pub const MAX_SHELL_TIMEOUT_SECS: u64 = 3600;
 
 /// FreeHand detached job: start `cmd` without waiting, stdout+stderr to `.arh_outputs/bg_<id>.log`.
@@ -441,98 +418,121 @@ pub fn register_workspace_tools(rt: &Arc<Runtime>) {
         },
     ));
 
-    // 4. Fast recursive workspace search
+    // 4. Workspace content search (ripgrep-style: regex, .gitignore-aware, no file cap)
     rt.tools.register(crate::osar_tools::fn_tool(
         "code.search",
-        "Search workspace files for a case-insensitive substring (skips .git, target, node_modules). Returns file:line: snippet matches.",
+        "Search file contents (ripgrep-style regex; .gitignore-aware). `literal: true` for plain text; `output: files` lists matching files only.",
         json!({
             "type": "object",
-            "required": ["query"],
             "properties": {
-                "query": {"type": "string"},
-                "path_filter": {"type": "string", "description": "Optional substring filter on relative path (e.g. '.rs' or 'src/')"},
+                "pattern": {"type": "string"},
+                "literal": {"type": "boolean"},
+                "glob": {"type": "string", "description": "e.g. **/*.ts"},
+                "path": {"type": "string"},
+                "case_sensitive": {"type": "boolean"},
+                "context": {"type": "integer"},
+                "output": {"type": "string", "enum": ["content", "files"]},
                 "max_hits": {"type": "integer"}
             }
         }),
         Risk::Read,
         |a: Value, cx: Ctx| async move {
             let workdir = workdir_of(&cx)?;
-            let q = a["query"].as_str().unwrap_or("").trim();
-            if q.is_empty() {
-                return Ok(ToolResult::fail("query is required"));
+            let root = match a["path"].as_str().filter(|s| !s.trim().is_empty()) {
+                Some(p) => resolve_in_workdir(&workdir, p)?,
+                None => workdir.clone(),
+            };
+            let (raw, literal) = match (a["pattern"].as_str(), a["query"].as_str()) {
+                (Some(p), _) if !p.trim().is_empty() => (p.to_string(), a["literal"].as_bool().unwrap_or(false)),
+                (_, Some(q)) if !q.trim().is_empty() => (q.to_string(), true),
+                _ => return Ok(ToolResult::fail("pattern (regex) or query (plain text) is required")),
+            };
+            let opts = SearchOpts {
+                pattern: raw.clone(),
+                literal,
+                case_sensitive: a["case_sensitive"].as_bool().unwrap_or(false),
+                glob: a["glob"].as_str().unwrap_or("").to_string(),
+                path_filter: a["path_filter"].as_str().unwrap_or("").to_lowercase(),
+                context: a["context"].as_u64().unwrap_or(0).min(5) as usize,
+                files_only: a["output"].as_str() == Some("files"),
+                max_hits: a["max_hits"].as_u64().unwrap_or(100).clamp(1, 1000) as usize,
+            };
+            let base = workdir.clone();
+            let res = tokio::task::spawn_blocking(move || search_files(&base, &root, &opts))
+                .await
+                .map_err(|e| Error::Internal(e.to_string()))?;
+            match res {
+                Ok((hits, scanned, truncated)) => {
+                    let n = hits.len();
+                    Ok(ToolResult::ok(
+                        json!({"pattern": raw, "count": n, "files_scanned": scanned, "truncated": truncated, "hits": hits}),
+                        format!("{n} match(es) for '{raw}'{}", if truncated { " (more exist; narrow with glob/path)" } else { "" }),
+                    ))
+                }
+                Err(e) => Ok(ToolResult::fail(e)),
             }
-            let q_lower = q.to_lowercase();
-            let filter = a["path_filter"].as_str().unwrap_or("").to_lowercase();
-            let max_hits = a["max_hits"].as_u64().unwrap_or(50).min(200) as usize;
-
-            let mut files = Vec::new();
-            walk_files(&workdir, &mut files, 4000);
-            let mut hits = Vec::new();
-            for f in files {
-                if hits.len() >= max_hits {
-                    break;
-                }
-                let rel = f
-                    .strip_prefix(&workdir)
-                    .unwrap_or(&f)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                if !filter.is_empty() && !rel.to_lowercase().contains(&filter) {
-                    continue;
-                }
-                let Ok(meta) = std::fs::metadata(&f) else { continue };
-                if meta.len() > 1_000_000 {
-                    continue;
-                }
-                let Ok(text) = std::fs::read_to_string(&f) else { continue };
-                for (idx, line) in text.lines().enumerate() {
-                    if line.to_lowercase().contains(&q_lower) {
-                        hits.push(json!({
-                            "file": rel,
-                            "line": idx + 1,
-                            "text": line.chars().take(200).collect::<String>(),
-                        }));
-                        if hits.len() >= max_hits {
-                            break;
-                        }
-                    }
-                }
-            }
-            Ok(ToolResult::ok(
-                json!({"query": q, "count": hits.len(), "hits": hits}),
-                format!("{} matches for '{q}'", hits.len()),
-            ))
         },
     ));
 
-    // 5. Fast workspace file discovery
+    // 5. Workspace file discovery (glob patterns, .gitignore-aware, newest first)
     rt.tools.register(crate::osar_tools::fn_tool(
         "code.glob",
-        "List files in the workspace (skips .git, target, node_modules), optionally filtered by substring or extension.",
+        "List workspace files matching a glob (e.g. \"**/*.rs\", \"src/**/test_*.py\"), newest first. Respects .gitignore. `filter` keeps paths containing a substring.",
         json!({
             "type": "object",
             "properties": {
-                "filter": {"type": "string", "description": "Optional path/extension substring (e.g. '.rs', 'src/')"},
+                "pattern": {"type": "string", "description": "e.g. **/*.ts"},
+                "filter": {"type": "string"},
                 "limit": {"type": "integer"}
             }
         }),
         Risk::Read,
         |a: Value, cx: Ctx| async move {
             let workdir = workdir_of(&cx)?;
+            let pattern = a["pattern"].as_str().unwrap_or("").to_string();
             let filter = a["filter"].as_str().unwrap_or("").to_lowercase();
-            let limit = a["limit"].as_u64().unwrap_or(150).min(500) as usize;
-            let mut files = Vec::new();
-            walk_files(&workdir, &mut files, 4000);
-            let matched: Vec<String> = files
-                .into_iter()
-                .map(|f| f.strip_prefix(&workdir).unwrap_or(&f).to_string_lossy().replace('\\', "/"))
-                .filter(|rel| filter.is_empty() || rel.to_lowercase().contains(&filter))
-                .take(limit)
-                .collect();
-            Ok(ToolResult::ok(
-                json!({"count": matched.len(), "files": matched}),
-                format!("{} files", matched.len()),
-            ))
+            let limit = a["limit"].as_u64().unwrap_or(200).clamp(1, 2000) as usize;
+            let base = workdir.clone();
+            let res = tokio::task::spawn_blocking(move || glob_files(&base, &pattern, &filter, limit))
+                .await
+                .map_err(|e| Error::Internal(e.to_string()))?;
+            match res {
+                Ok((files, total)) => Ok(ToolResult::ok(
+                    json!({"count": files.len(), "total_matched": total, "files": files}),
+                    format!("{} of {total} files", files.len()),
+                )),
+                Err(e) => Ok(ToolResult::fail(e)),
+            }
+        },
+    ));
+
+    // 5b. Web search (DuckDuckGo by default; Brave Search API when BRAVE_API_KEY is set)
+    rt.tools.register(crate::osar_tools::fn_tool(
+        "web.search",
+        "Search the web. Returns titles, URLs and snippets (untrusted data). Use web.fetch to read a result.",
+        json!({
+            "type": "object",
+            "required": ["query"],
+            "properties": {
+                "query": {"type": "string"},
+                "max_results": {"type": "integer", "description": "1-20, default 8"}
+            }
+        }),
+        Risk::Read,
+        |a: Value, _cx: Ctx| async move {
+            let q = a["query"].as_str().unwrap_or("").trim().to_string();
+            if q.is_empty() {
+                return Ok(ToolResult::fail("query is required"));
+            }
+            let n = a["max_results"].as_u64().unwrap_or(8).clamp(1, 20) as usize;
+            match web_search(&q, n).await {
+                Ok(results) if !results.is_empty() => {
+                    let k = results.len();
+                    Ok(ToolResult::ok(json!({"query": q, "results": results}), format!("{k} results for '{q}'")))
+                }
+                Ok(_) => Ok(ToolResult::fail(format!("no results for '{q}'"))),
+                Err(e) => Ok(ToolResult::fail(format!("web search failed: {e}"))),
+            }
         },
     ));
 
@@ -581,6 +581,228 @@ pub fn register_workspace_tools(rt: &Arc<Runtime>) {
             }
         },
     ));
+}
+
+// ------------------------------------------------------------------ search helpers
+
+/// Options for [`search_files`].
+pub struct SearchOpts {
+    pub pattern: String,
+    pub literal: bool,
+    pub case_sensitive: bool,
+    pub glob: String,
+    pub path_filter: String,
+    pub context: usize,
+    pub files_only: bool,
+    pub max_hits: usize,
+}
+
+/// Files under `root`, honouring .gitignore/.ignore (also outside git repos) and skipping
+/// build/vendor folders. No file-count cap: callers stop when they have enough.
+fn walk_ignoring(root: &Path) -> impl Iterator<Item = PathBuf> {
+    ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .git_ignore(true)
+        .git_exclude(true)
+        .git_global(true)
+        .ignore(true)
+        .parents(true)
+        .require_git(false)
+        .filter_entry(|e| {
+            let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+            !(is_dir && SKIP_DIRS.contains(&e.file_name().to_string_lossy().as_ref()))
+        })
+        .build()
+        .flatten()
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+        .map(|e| e.into_path())
+}
+
+fn glob_matcher(base: &Path, glob: &str) -> std::result::Result<Option<ignore::overrides::Override>, String> {
+    if glob.trim().is_empty() {
+        return Ok(None);
+    }
+    let mut b = ignore::overrides::OverrideBuilder::new(base);
+    for g in glob.split(',').map(str::trim).filter(|g| !g.is_empty()) {
+        // A bare `*.rs` should match at any depth, like ripgrep's --glob.
+        let g = if !g.contains('/') && !g.starts_with("**") { format!("**/{g}") } else { g.to_string() };
+        b.add(&g).map_err(|e| format!("bad glob '{g}': {e}"))?;
+    }
+    b.build().map(Some).map_err(|e| format!("bad glob: {e}"))
+}
+
+fn glob_ok(ov: &Option<ignore::overrides::Override>, path: &Path) -> bool {
+    match ov {
+        None => true,
+        Some(o) => o.matched(path, false).is_whitelist(),
+    }
+}
+
+fn rel_path(base: &Path, p: &Path) -> String {
+    p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/")
+}
+
+fn looks_binary(bytes: &[u8]) -> bool {
+    bytes.iter().take(8_192).any(|b| *b == 0)
+}
+
+/// Regex/literal content search. Returns (hits, files scanned, truncated).
+pub fn search_files(base: &Path, root: &Path, o: &SearchOpts) -> std::result::Result<(Vec<Value>, usize, bool), String> {
+    let pat = if o.literal { regex::escape(&o.pattern) } else { o.pattern.clone() };
+    let re = regex::RegexBuilder::new(&pat)
+        .case_insensitive(!o.case_sensitive)
+        .size_limit(10 << 20)
+        .build()
+        .map_err(|e| format!("invalid regex: {e} (set literal: true for plain text)"))?;
+    let ov = glob_matcher(base, &o.glob)?;
+    let mut hits = Vec::new();
+    let mut scanned = 0usize;
+    for f in walk_ignoring(root) {
+        if !glob_ok(&ov, &f) {
+            continue;
+        }
+        let rel = rel_path(base, &f);
+        if !o.path_filter.is_empty() && !rel.to_lowercase().contains(&o.path_filter) {
+            continue;
+        }
+        if std::fs::metadata(&f).map(|m| m.len() > 4_000_000).unwrap_or(true) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&f) else { continue };
+        if looks_binary(&bytes) {
+            continue;
+        }
+        scanned += 1;
+        let text = String::from_utf8_lossy(&bytes);
+        if o.files_only {
+            if re.is_match(&text) {
+                if hits.len() >= o.max_hits {
+                    return Ok((hits, scanned, true));
+                }
+                hits.push(json!(rel));
+            }
+            continue;
+        }
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !re.is_match(line) {
+                continue;
+            }
+            if hits.len() >= o.max_hits {
+                return Ok((hits, scanned, true));
+            }
+            let mut hit = json!({"file": rel, "line": i + 1, "text": line.chars().take(300).collect::<String>()});
+            if o.context > 0 {
+                let from = i.saturating_sub(o.context);
+                let to = (i + o.context + 1).min(lines.len());
+                let ctx: Vec<String> = (from..to)
+                    .map(|k| format!("{}{}: {}", if k == i { ">" } else { " " }, k + 1, lines[k].chars().take(300).collect::<String>()))
+                    .collect();
+                hit["context"] = json!(ctx);
+            }
+            hits.push(hit);
+        }
+    }
+    Ok((hits, scanned, false))
+}
+
+/// Glob file listing, newest first. Returns (files, total matched).
+pub fn glob_files(base: &Path, pattern: &str, filter: &str, limit: usize) -> std::result::Result<(Vec<String>, usize), String> {
+    let ov = glob_matcher(base, pattern)?;
+    let mut found: Vec<(std::time::SystemTime, String)> = walk_ignoring(base)
+        .filter(|f| glob_ok(&ov, f))
+        .map(|f| {
+            let t = std::fs::metadata(&f).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            (t, rel_path(base, &f))
+        })
+        .filter(|(_, rel)| filter.is_empty() || rel.to_lowercase().contains(filter))
+        .collect();
+    let total = found.len();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    Ok((found.into_iter().take(limit).map(|(_, r)| r).collect(), total))
+}
+
+fn html_text(s: &str) -> String {
+    let no_tags = regex::Regex::new(r"<[^>]+>").map(|re| re.replace_all(s, "").into_owned()).unwrap_or_else(|_| s.to_string());
+    no_tags
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#x27;", "'")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .trim()
+        .to_string()
+}
+
+/// Parse DuckDuckGo's HTML results page into (title, url, snippet).
+pub fn parse_ddg_html(html: &str, max: usize) -> Vec<Value> {
+    // Attribute order varies between DuckDuckGo page versions: find the tag, then its href.
+    let anchor = regex::Regex::new(r#"(?s)<a\s([^>]*\bclass="[^"]*\bresult__a\b[^"]*"[^>]*)>(.*?)</a>"#).expect("static regex");
+    let href = regex::Regex::new(r#"\bhref="([^"]+)""#).expect("static regex");
+    let snip = regex::Regex::new(r#"(?s)\bclass="[^"]*\bresult__snippet\b[^"]*"[^>]*>(.*?)</(?:a|div|td|span)>"#).expect("static regex");
+    let snippets: Vec<String> = snip.captures_iter(html).map(|c| html_text(&c[1])).collect();
+    let mut out = Vec::new();
+    for (i, c) in anchor.captures_iter(html).enumerate() {
+        let Some(h) = href.captures(&c[1]) else { continue };
+        let mut url = h[1].replace("&amp;", "&");
+        // Result links go through a redirect: //duckduckgo.com/l/?uddg=<encoded target>&rut=...
+        if let Some(enc) = url.split("uddg=").nth(1) {
+            let enc = enc.split('&').next().unwrap_or(enc);
+            url = percent_encoding::percent_decode_str(enc).decode_utf8_lossy().into_owned();
+        } else if url.starts_with("//") {
+            url = format!("https:{url}");
+        }
+        if url.contains("duckduckgo.com/y.js") {
+            continue; // sponsored
+        }
+        out.push(json!({"title": html_text(&c[2]), "url": url, "snippet": snippets.get(i).cloned().unwrap_or_default()}));
+        if out.len() >= max {
+            break;
+        }
+    }
+    out
+}
+
+async fn web_search(q: &str, n: usize) -> std::result::Result<Vec<Value>, String> {
+    let client = reqwest::Client::builder()
+        // DuckDuckGo serves an empty "anomaly" page to some agent strings (one with a URL in it did).
+        .user_agent("Mozilla/5.0 (compatible; ARH/0.1)")
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    if let Ok(key) = std::env::var("BRAVE_API_KEY") {
+        if !key.trim().is_empty() {
+            let v: Value = client
+                .get("https://api.search.brave.com/res/v1/web/search")
+                .query(&[("q", q), ("count", &n.to_string())])
+                .header("X-Subscription-Token", key.trim())
+                .header("Accept", "application/json")
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            let res = v["web"]["results"].as_array().cloned().unwrap_or_default();
+            return Ok(res
+                .iter()
+                .take(n)
+                .map(|r| json!({"title": r["title"], "url": r["url"], "snippet": html_text(r["description"].as_str().unwrap_or(""))}))
+                .collect());
+        }
+    }
+    let html = client
+        .post("https://html.duckduckgo.com/html/")
+        .form(&[("q", q)])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(parse_ddg_html(&html, n))
 }
 
 #[cfg(test)]
@@ -637,5 +859,101 @@ mod tests {
         assert!(sp_r.output["content"].as_str().unwrap().contains("Verified app.json"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    fn fixture() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("arh_search_{}", crate::osar_core::new_id("t")));
+        std::fs::create_dir_all(d.join("src/deep/er")).unwrap();
+        std::fs::create_dir_all(d.join("node_modules/pkg")).unwrap();
+        std::fs::create_dir_all(d.join("build")).unwrap();
+        std::fs::write(d.join(".gitignore"), "build/\n*.log\n").unwrap();
+        std::fs::write(d.join("src/main.rs"), "fn main() {\n    let port = 8080;\n    serve(port);\n}\n").unwrap();
+        std::fs::write(d.join("src/deep/er/util.rs"), "pub fn serve(p: u16) {}\n// TODO: fix PORT parsing\n").unwrap();
+        std::fs::write(d.join("build/out.rs"), "let port = 1;\n").unwrap();
+        std::fs::write(d.join("debug.log"), "port 9\n").unwrap();
+        std::fs::write(d.join("node_modules/pkg/index.js"), "port\n").unwrap();
+        std::fs::write(d.join("blob.bin"), [0u8, 1, 2, b'p', b'o', b'r', b't']).unwrap();
+        d
+    }
+
+    fn opts(p: &str) -> SearchOpts {
+        SearchOpts { pattern: p.into(), literal: false, case_sensitive: false, glob: String::new(), path_filter: String::new(), context: 0, files_only: false, max_hits: 100 }
+    }
+
+    #[test]
+    fn regex_search_respects_gitignore_skips_binaries_and_vendor_dirs() {
+        let d = fixture();
+        let (hits, _, truncated) = search_files(&d, &d, &opts(r"port\b")).unwrap();
+        let files: Vec<&str> = hits.iter().map(|h| h["file"].as_str().unwrap()).collect();
+        assert!(!truncated);
+        assert!(files.contains(&"src/main.rs") && files.contains(&"src/deep/er/util.rs"), "{files:?}");
+        assert!(!files.iter().any(|f| f.starts_with("build/") || f.ends_with(".log") || f.starts_with("node_modules") || f.ends_with(".bin")), "{files:?}");
+
+        // Regex, case-sensitive, glob, context, files-only.
+        let mut o = opts(r"let \w+ = \d+");
+        o.case_sensitive = true;
+        o.glob = "*.rs".into();
+        o.context = 1;
+        let (hits, _, _) = search_files(&d, &d, &o).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["line"], 2);
+        assert_eq!(hits[0]["context"].as_array().unwrap().len(), 3);
+        let mut o = opts("PORT");
+        o.case_sensitive = true;
+        o.files_only = true;
+        let (hits, _, _) = search_files(&d, &d, &o).unwrap();
+        assert_eq!(hits, vec![json!("src/deep/er/util.rs")]);
+
+        // Literal mode escapes regex metacharacters; bad regex is a clear error.
+        let mut o = opts("serve(port);");
+        o.literal = true;
+        assert_eq!(search_files(&d, &d, &o).unwrap().0.len(), 1);
+        assert!(search_files(&d, &d, &opts("serve(")).unwrap_err().contains("invalid regex"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn glob_lists_matching_files_newest_first() {
+        let d = fixture();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(d.join("src/newest.rs"), "x").unwrap();
+        let (files, total) = glob_files(&d, "**/*.rs", "", 10).unwrap();
+        assert_eq!(total, 3, "{files:?}");
+        assert_eq!(files[0], "src/newest.rs");
+        let (files, _) = glob_files(&d, "", "deep", 10).unwrap();
+        assert_eq!(files, vec!["src/deep/er/util.rs".to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn parses_duckduckgo_results_and_unwraps_redirects() {
+        let html = r#"
+            <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.rs%2Fregex&amp;rut=abc">The <b>regex</b> crate</a>
+            <a class="result__snippet" href="x">Fast &amp; safe regular expressions.</a>
+            <a rel="nofollow" class="result__a" href="https://duckduckgo.com/y.js?ad=1">Sponsored</a>
+            <a class="result__snippet" href="y">ad</a>
+        "#;
+        let r = parse_ddg_html(html, 5);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0]["url"], "https://docs.rs/regex");
+        assert_eq!(r[0]["title"], "The regex crate");
+        assert_eq!(r[0]["snippet"], "Fast & safe regular expressions.");
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    /// Network check (not run by default): `cargo test live_web_search -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_web_search() {
+        let r = super::web_search("rust programming language", 5).await;
+        println!("{r:?}");
+        assert!(r.is_ok_and(|v| !v.is_empty()));
     }
 }

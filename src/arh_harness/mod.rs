@@ -19,6 +19,7 @@ pub mod diagnostics;
 pub mod loop_engine;
 pub mod memory_ctx;
 pub mod optimizer;
+pub mod permissions;
 pub mod prompt_tools;
 pub mod shell_session;
 pub mod skill_opt;
@@ -192,8 +193,18 @@ impl Harness {
         if !tools.iter().any(|t| t.name == "context.prune") {
             tools.push(context_prune_tool_spec());
         }
+        // `agent.task` is run by the loop itself (not the tool gateway), so it is added here.
+        let sub = context::subagent_tool_spec();
+        if profile.allows(&sub) && !tools.iter().any(|t| t.name == sub.name) {
+            tools.push(sub);
+        }
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         tools
+    }
+
+    /// The session task-board tools (`task.*`), for entry points that turn the board on.
+    pub fn task_tools(&self) -> Vec<crate::osar_core::ToolSpec> {
+        self.rt.tools.specs().into_iter().filter(|t| context::TASK_TOOLS.contains(&t.name.as_str())).collect()
     }
 
     /// Tools for this specific message: none for a conversational message ("hi", "thanks"), the
@@ -232,8 +243,8 @@ impl Harness {
         let req = LlmRequest {
             messages: vec![Message::system(sys), Message::user(prompt)],
             cache_system: true,
-            max_tokens: Some(4096),
-            timeout_secs: Some(300),
+            max_tokens: None,
+            timeout_secs: Some(900),
             ..Default::default()
         };
         let cx = Ctx {

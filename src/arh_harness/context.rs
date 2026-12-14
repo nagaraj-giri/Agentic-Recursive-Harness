@@ -58,17 +58,58 @@ pub enum ToolProfile {
     Core,
     /// Every registered tool.
     Full,
+    /// Strict FreeHand paper setup: shell + `context.prune` only (`ARH_TOOLS=minimal`).
+    Minimal,
 }
 
-/// FreeHand tool set. Benchmarks run on Linux, where this is exactly "one bash tool + own context".
+/// FreeHand tool set: the shell plus own-context control, and the three things a shell cannot
+/// do well (read the web, search it, hand a sub-task to a fresh context). On Windows the file
+/// tools are added because PowerShell quoting breaks file writes.
 pub const LEAN_TOOLS: &[&str] = if cfg!(windows) {
-    &["shell.exec", "context.prune", "code.read", "code.edit", "files.write"]
+    &["shell.exec", "context.prune", "code.read", "code.edit", "files.write", "web.fetch", "web.search", "agent.task"]
 } else {
-    &["shell.exec", "context.prune"]
+    &["shell.exec", "context.prune", "web.fetch", "web.search", "agent.task"]
 };
 /// `files.write` is here because `code.edit` only replaces text in existing files: without it a
 /// small model must create files through shell quoting, which it gets wrong (seen live on Windows).
-pub const CORE_TOOLS: &[&str] = &["shell.exec", "code.read", "code.edit", "files.write", "code.search", "code.glob", "context.prune"];
+/// No `agent.task` here: small/local models are slow, and a second full context per sub-task
+/// costs more than it saves; they also get the shortest schemas (8K local windows).
+pub const CORE_TOOLS: &[&str] = &[
+    "shell.exec", "code.read", "code.edit", "files.write", "code.search", "code.glob", "context.prune",
+    "web.fetch", "web.search",
+];
+/// Strict FreeHand paper setup (`ARH_TOOLS=minimal`): one shell + own context. For A/B benchmark runs.
+pub const MINIMAL_TOOLS: &[&str] = &["shell.exec", "context.prune"];
+/// Session task-board tools, offered only while the board is active.
+pub const TASK_TOOLS: &[&str] = &["task.list", "task.next", "task.add", "task.set_status", "task.expand"];
+
+/// Working-context budget (tokens) for a model window: the real window, capped by
+/// `ARH_WORKING_CONTEXT` (default 200K) so 1M-token models don't run every turn at full size.
+pub fn working_context_budget(model_ctx: usize) -> usize {
+    let cap = std::env::var("ARH_WORKING_CONTEXT").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(200_000);
+    model_ctx.min(cap).max(4_096)
+}
+
+/// Sub-agent tool (handled by the loop, like `context.prune`): runs a task in a fresh context and
+/// returns only its report, so exploration doesn't fill the main context.
+pub fn subagent_tool_spec() -> ToolSpec {
+    ToolSpec {
+        name: "agent.task".into(),
+        description: "Hand a self-contained sub-task (search code, investigate, research) to a sub-agent with a fresh context; it returns one report. Read-only unless allow_write. Several calls in one turn run in parallel.".into(),
+        params: json!({
+            "type": "object",
+            "required": ["description", "prompt"],
+            "properties": {
+                "description": {"type": "string", "description": "3-6 word label for the sub-task"},
+                "prompt": {"type": "string", "description": "Complete instructions: the sub-agent sees nothing else from this conversation"},
+                "allow_write": {"type": "boolean", "description": "Let the sub-agent edit files and run write commands (default false)"}
+            }
+        }),
+        risk: Risk::Read,
+        source: "harness".into(),
+        path_args: vec![],
+    }
+}
 
 impl ToolProfile {
     pub fn from_env() -> Option<Self> {
@@ -76,6 +117,7 @@ impl ToolProfile {
             "lean" | "freehand" => Some(ToolProfile::Lean),
             "core" => Some(ToolProfile::Core),
             "full" | "all" => Some(ToolProfile::Full),
+            "minimal" | "paper" => Some(ToolProfile::Minimal),
             _ => None,
         }
     }
@@ -99,6 +141,7 @@ impl ToolProfile {
             ToolProfile::Auto | ToolProfile::Full => true,
             ToolProfile::Lean => LEAN_TOOLS.contains(&spec.name.as_str()),
             ToolProfile::Core => CORE_TOOLS.contains(&spec.name.as_str()),
+            ToolProfile::Minimal => MINIMAL_TOOLS.contains(&spec.name.as_str()),
         }
     }
 
@@ -526,7 +569,7 @@ mod tests {
 
     #[test]
     fn tool_profiles_select_the_right_tools() {
-        let all: Vec<ToolSpec> = ["shell.exec", "code.read", "code.edit", "files.write", "code.search", "code.glob", "code.exec", "web.fetch", "task.add", "context.prune"]
+        let all: Vec<ToolSpec> = ["shell.exec", "code.read", "code.edit", "files.write", "code.search", "code.glob", "code.exec", "web.fetch", "web.search", "agent.task", "task.add", "context.prune"]
             .iter()
             .map(|n| spec(n, "x"))
             .chain(std::iter::once(ToolSpec { source: "mcp:github".into(), ..spec("mcp.github.search", "x") }))
@@ -534,7 +577,9 @@ mod tests {
         let names = |p: ToolProfile| p.filter(all.clone()).into_iter().map(|t| t.name).collect::<Vec<_>>();
         let lean = names(ToolProfile::Lean);
         assert!(lean.contains(&"shell.exec".to_string()) && lean.contains(&"context.prune".to_string()));
-        assert!(!lean.contains(&"code.exec".to_string()) && !lean.contains(&"web.fetch".to_string()));
+        assert!(!lean.contains(&"code.exec".to_string()) && !lean.contains(&"task.add".to_string()));
+        assert!(lean.contains(&"web.fetch".to_string()) && lean.contains(&"web.search".to_string()) && lean.contains(&"agent.task".to_string()));
+        assert_eq!(names(ToolProfile::Minimal), vec!["shell.exec".to_string(), "context.prune".to_string(), "mcp.github.search".to_string()]);
         assert!(lean.contains(&"mcp.github.search".to_string()), "user-connected MCP tools are always kept");
         assert_eq!(names(ToolProfile::Core).len(), CORE_TOOLS.len() + 1);
         assert_eq!(names(ToolProfile::Full).len(), all.len());

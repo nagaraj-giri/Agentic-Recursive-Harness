@@ -237,8 +237,8 @@ async fn post_message(
         let llm_req = LlmRequest {
             messages: history,
             cache_system: true,
-            max_tokens: Some(4096),
-            timeout_secs: Some(300),
+            max_tokens: None,
+            timeout_secs: Some(900),
             ..Default::default()
         };
         let mut principal = Principal::user(&st_bg.user);

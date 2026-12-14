@@ -561,8 +561,8 @@ async fn run_repl(cli: &Cli, h: &Harness, workdir: PathBuf) {
         let req = LlmRequest {
             messages: history.clone(),
             cache_system: true,
-            max_tokens: Some(4096),
-            timeout_secs: Some(300),
+            max_tokens: None,
+            timeout_secs: Some(900),
             ..Default::default()
         };
         let cx = Ctx {

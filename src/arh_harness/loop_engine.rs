@@ -15,6 +15,7 @@ use crate::arh_harness::context::{
     format_rich_resource_meter, is_frontier_model, prune_working_messages, recovery_hint,
     strip_work_text,
 };
+use crate::arh_harness::permissions::{run_hook, Settings, Verdict};
 use crate::arh_harness::prompt_tools::{parse_prompted_tool_calls, prompted_tools_block, strip_tool_call_blocks};
 use futures::future::join_all;
 use crate::osar_core::{
@@ -78,6 +79,11 @@ pub struct LoopConfig {
     pub prompted_result_cap_chars: usize,
     /// Maximum identical failing tool calls before injecting a stuck-loop recovery hint.
     pub stuck_repeat_limit: usize,
+    /// Stream the model's visible reply text live through `on_chunk` (native-tool providers that
+    /// support streaming). Off: the final answer is delivered once at the end.
+    pub stream_replies: bool,
+    /// Nesting level: 0 for the main agent, 1 inside an `agent.task` sub-agent (which cannot nest).
+    pub subagent_depth: usize,
 }
 
 impl Default for LoopConfig {
@@ -93,8 +99,204 @@ impl Default for LoopConfig {
             prune_min_chars: 1200,
             prompted_result_cap_chars: 8000,
             stuck_repeat_limit: 2,
+            stream_replies: true,
+            subagent_depth: 0,
         }
     }
+}
+
+/// Sub-agent turn guard: enough for a focused investigation, small enough to stay cheap.
+pub const SUBAGENT_MAX_TURNS: usize = 40;
+/// Characters of a sub-agent report returned to the parent.
+pub const SUBAGENT_REPORT_CHARS: usize = 8_000;
+
+/// Forwards streamed model text to the UI as it arrives, hiding `<work>`/`<think>` reasoning
+/// (shown separately as thinking) even when a tag is split across chunks.
+#[derive(Default)]
+pub struct VisibleStream {
+    buf: String,
+    in_work: bool,
+    /// Everything shown so far this turn.
+    pub shown: String,
+}
+
+const OPEN_TAGS: [&str; 3] = ["<work>", "<think>", "<thinking>"];
+const CLOSE_TAGS: [&str; 3] = ["</work>", "</think>", "</thinking>"];
+
+fn first_of(hay: &str, needles: &[&str]) -> Option<(usize, usize)> {
+    needles.iter().filter_map(|n| hay.find(n).map(|i| (i, n.len()))).min_by_key(|(i, _)| *i)
+}
+
+/// Length of the longest suffix of `s` that is a proper prefix of one of `tags`.
+fn partial_tag_suffix(s: &str, tags: &[&str]) -> usize {
+    let max = tags.iter().map(|t| t.len()).max().unwrap_or(0);
+    (1..=max.min(s.len()))
+        .rev()
+        .find(|&k| s.is_char_boundary(s.len() - k) && tags.iter().any(|t| t.len() > k && t.starts_with(&s[s.len() - k..])))
+        .unwrap_or(0)
+}
+
+impl VisibleStream {
+    pub fn push(&mut self, chunk: &str) -> String {
+        self.buf.push_str(chunk);
+        self.drain(false)
+    }
+
+    pub fn finish(&mut self) -> String {
+        self.drain(true)
+    }
+
+    fn drain(&mut self, flush: bool) -> String {
+        let mut out = String::new();
+        loop {
+            if self.in_work {
+                match first_of(&self.buf, &CLOSE_TAGS) {
+                    Some((i, n)) => {
+                        self.buf.drain(..i + n);
+                        self.in_work = false;
+                    }
+                    None => {
+                        let keep = if flush { 0 } else { partial_tag_suffix(&self.buf, &CLOSE_TAGS) };
+                        let cut = self.buf.len() - keep;
+                        self.buf.drain(..cut);
+                        break;
+                    }
+                }
+            } else {
+                match first_of(&self.buf, &OPEN_TAGS) {
+                    Some((i, n)) => {
+                        out.push_str(&self.buf[..i]);
+                        self.buf.drain(..i + n);
+                        self.in_work = true;
+                    }
+                    None => {
+                        let keep = if flush { 0 } else { partial_tag_suffix(&self.buf, &OPEN_TAGS) };
+                        let cut = self.buf.len() - keep;
+                        out.push_str(&self.buf[..cut]);
+                        self.buf.drain(..cut);
+                        break;
+                    }
+                }
+            }
+        }
+        self.shown.push_str(&out);
+        out
+    }
+}
+
+/// Apply the user's permission rules and pre-tool hooks to one call. `Some(outcome)` means the
+/// call is already decided (blocked, or waiting for approval) and must not run.
+async fn gate_call(
+    rt: &Arc<Runtime>,
+    agent: &Agent,
+    cx: &Ctx,
+    settings: &Settings,
+    risk_map: &HashMap<String, Risk>,
+    name: &str,
+    args: &Value,
+) -> Option<std::result::Result<Outcome, Error>> {
+    if name == "context.prune" {
+        return None;
+    }
+    match settings.check(name, args) {
+        Verdict::Deny(reason) => return Some(Ok(Outcome::Denied { reason })),
+        Verdict::Ask(reason) => {
+            let risk = risk_map.get(name).map(|r| format!("{r:?}").to_lowercase()).unwrap_or_else(|| "write".into());
+            return Some(match rt.store.create_approval(cx.principal.job_id.as_deref(), &agent.id, name, args, &risk, &reason) {
+                Ok(approval_id) => Ok(Outcome::NeedsApproval { approval_id, reason }),
+                Err(e) => Ok(Outcome::Denied { reason: format!("{reason} (approval could not be recorded: {e})") }),
+            });
+        }
+        Verdict::Allow | Verdict::Default => {}
+    }
+    for h in settings.pre_hooks(name) {
+        let r = run_hook(h, name, args, cx.workdir.as_deref()).await;
+        if r.code == Some(2) {
+            let why = if r.stderr.trim().is_empty() { r.stdout.trim().to_string() } else { r.stderr.trim().to_string() };
+            return Some(Ok(Outcome::Done { result: ToolResult::fail(format!("blocked by pre-tool hook `{}`: {why}", h.command)) }));
+        }
+    }
+    None
+}
+
+/// Run one `agent.task` in a fresh context and return its report as a tool result.
+/// Boxed (type-erased) because it recurses into [`run_tool_loop`].
+fn run_subagent<'a>(
+    rt: &'a Arc<Runtime>,
+    agent: &'a Agent,
+    cx: &'a Ctx,
+    parent: &'a LoopConfig,
+    hook: &'a dyn ToolHook,
+    on_think: &'a (dyn Fn(String, &str) + Send + Sync),
+    args: Value,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ToolResult> + Send + 'a>> {
+    Box::pin(async move {
+        let desc = args["description"].as_str().unwrap_or("sub-task").trim().to_string();
+        let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
+        if prompt.is_empty() {
+            return ToolResult::fail("agent.task needs a `prompt` with complete instructions");
+        }
+        if parent.subagent_depth >= 1 {
+            return ToolResult::fail("a sub-agent cannot start another sub-agent; do the work directly");
+        }
+        let allow_write = args["allow_write"].as_bool().unwrap_or(false);
+        // Read-only sub-agents get every read tool (search/read/web), not just the parent's lean set.
+        let mut tools: Vec<ToolSpec> = rt.tools.specs().into_iter().filter(|t| t.risk == Risk::Read).collect();
+        if allow_write {
+            for t in &parent.tools {
+                if !tools.iter().any(|x| x.name == t.name) {
+                    tools.push(t.clone());
+                }
+            }
+        }
+        tools.retain(|t| t.name != "agent.task");
+        let wd = cx.workdir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| ".".into());
+        let mode = if allow_write {
+            "You may edit files and run commands."
+        } else {
+            "You are read-only: inspect and report, do not change anything."
+        };
+        let sys = format!(
+            "You are a sub-agent of ARH working in `{wd}`. {mode} Complete the task below with your tools, then reply with one concise report: what you found or did, with exact file paths, line numbers and facts. You cannot ask questions; make reasonable assumptions and state them."
+        );
+        let req = LlmRequest {
+            messages: vec![Message::system(sys), Message::user(prompt)],
+            cache_system: true,
+            timeout_secs: Some(900),
+            ..Default::default()
+        };
+        let cfg = LoopConfig {
+            tools,
+            granted_patterns: parent.granted_patterns.clone(),
+            native_tools: parent.native_tools,
+            max_turns: Some(SUBAGENT_MAX_TURNS),
+            stream_replies: false,
+            subagent_depth: parent.subagent_depth + 1,
+            ..Default::default()
+        };
+        on_think(format!("Sub-agent started: {desc}"), "phase");
+        let fwd = |m: String, k: &str| {
+            if k == "tool" || k == "tool_done" {
+                on_think(m, k);
+            }
+        };
+        match run_tool_loop(rt, agent, cx, req, cfg, hook, &fwd, &|_| {}).await {
+            Ok(res) => {
+                let report: String = res.response.text.chars().take(SUBAGENT_REPORT_CHARS).collect();
+                ToolResult::ok(
+                    json!({
+                        "description": desc,
+                        "report": report,
+                        "turns": res.turns_used,
+                        "tool_calls": res.tool_calls_made,
+                        "hit_turn_limit": res.hit_turn_limit,
+                    }),
+                    format!("sub-agent '{desc}' finished ({} turns, {} tools)", res.turns_used, res.tool_calls_made),
+                )
+            }
+            Err(e) => ToolResult::fail(format!("sub-agent '{desc}' failed: {e}")),
+        }
+    })
 }
 
 /// Outcome of a unified ARH tool-calling loop run.
@@ -188,6 +390,14 @@ pub async fn run_tool_loop(
         tools: cfg.granted_patterns.clone(),
         ..agent.clone()
     };
+    // User permission rules + hooks (`.arh/settings.json`, global settings.json).
+    let settings = Settings::load(cx.workdir.as_deref());
+    // Live streaming needs native tool calls (prompted mode would show raw tool_call blocks).
+    let stream_live = cfg.stream_replies && cfg.native_tools && rt.llm.agent_caps(&tool_agent).streaming;
+    // Auto-compact before the model's real window fills (Claude Code-style), not at a fixed size.
+    let ctx_budget = super::context::working_context_budget(rt.llm.context_tokens(&tool_agent));
+    let mut streamed_any = false;
+    let mut last_turn_shown = String::new();
 
     if chat_only {
         req.tools = vec![];
@@ -241,7 +451,29 @@ pub async fn run_tool_loop(
             "phase",
         );
 
-        let resp = match rt.llm.chat(&tool_agent, req.clone(), cx).await {
+        let chat_res = if stream_live {
+            let vs = std::sync::Mutex::new(VisibleStream::default());
+            let fwd = |c: String| {
+                let out = vs.lock().unwrap_or_else(|e| e.into_inner()).push(&c);
+                if !out.is_empty() {
+                    on_chunk(out);
+                }
+            };
+            let r = rt.llm.chat_stream(&tool_agent, req.clone(), cx, &fwd).await;
+            let mut vs = vs.into_inner().unwrap_or_else(|e| e.into_inner());
+            let tail = vs.finish();
+            if !tail.is_empty() {
+                on_chunk(tail);
+            }
+            if !vs.shown.trim().is_empty() {
+                streamed_any = true;
+            }
+            last_turn_shown = vs.shown;
+            r
+        } else {
+            rt.llm.chat(&tool_agent, req.clone(), cx).await
+        };
+        let resp = match chat_res {
             Ok(r) => r,
             // Small models sometimes emit broken tool-call JSON; the provider rejects the whole
             // generation. That is the model's formatting slip, not a dead end: tell it and retry.
@@ -297,20 +529,14 @@ pub async fn run_tool_loop(
             break;
         }
 
+        if !last_turn_shown.trim().is_empty() {
+            on_chunk("\n\n".to_string()); // narration before tool calls; keep it apart from what follows
+        }
         if cfg.native_tools {
             req.messages.push(Message::assistant_tools(resp.text.clone(), calls.clone()));
         } else {
             req.messages.push(Message::assistant(resp.text.clone()));
         }
-
-        // Parallel fast-path: if 2+ calls in this turn are strictly Risk::Read (and not context.prune),
-        // dispatch them concurrently through OSAR ToolGateway for 2-4x lower latency.
-        let can_parallel = cfg.parallel_read_tools
-            && calls.len() >= 2
-            && calls.iter().all(|tc| {
-                tc.name != "context.prune"
-                    && matches!(risk_map.get(&tc.name), Some(Risk::Read))
-            });
 
         let mut prepared: Vec<(crate::osar_core::ToolCall, Value)> = Vec::with_capacity(calls.len());
         for tc in calls {
@@ -323,26 +549,87 @@ pub async fn run_tool_loop(
             prepared.push((tc, args));
         }
 
-        let outcomes: Vec<std::result::Result<Outcome, Error>> = if can_parallel {
-            parallel_batches += 1;
-            let futs = prepared.iter().map(|(tc, args)| {
-                rt.tools.call(&tool_agent, &tc.name, args.clone(), cx)
+        // 1. Permission rules + pre-tool hooks: some calls are decided before anything runs.
+        let mut gates: Vec<Option<std::result::Result<Outcome, Error>>> = Vec::with_capacity(prepared.len());
+        for (tc, args) in &prepared {
+            gates.push(gate_call(rt, &tool_agent, cx, &settings, &risk_map, &tc.name, args).await);
+        }
+        // 2. Sub-agents: each runs in its own context; several in one turn run concurrently.
+        let sub_idx: Vec<usize> = (0..prepared.len())
+            .filter(|&i| prepared[i].0.name == "agent.task" && gates[i].is_none())
+            .collect();
+        if !sub_idx.is_empty() {
+            if sub_idx.len() > 1 {
+                parallel_batches += 1;
+            }
+            let futs = sub_idx
+                .iter()
+                .map(|&i| run_subagent(rt, agent, cx, &cfg, hook, on_think, prepared[i].1.clone()));
+            let reports = join_all(futs).await;
+            for (&i, r) in sub_idx.iter().zip(reports) {
+                gates[i] = Some(Ok(Outcome::Done { result: r }));
+            }
+        }
+        // 3. Everything else through the policy-checked tool gateway. Parallel fast-path: 2+
+        //    strictly read-only calls run concurrently for 2-4x lower latency.
+        let pending: Vec<usize> = (0..prepared.len()).filter(|&i| gates[i].is_none()).collect();
+        let can_parallel = cfg.parallel_read_tools
+            && pending.len() >= 2
+            && pending.iter().all(|&i| {
+                let n = &prepared[i].0.name;
+                n != "context.prune" && matches!(risk_map.get(n), Some(Risk::Read))
             });
-            join_all(futs).await
+        if can_parallel {
+            parallel_batches += 1;
+            let futs = pending
+                .iter()
+                .map(|&i| rt.tools.call(&tool_agent, &prepared[i].0.name, prepared[i].1.clone(), cx));
+            let res = join_all(futs).await;
+            for (&i, r) in pending.iter().zip(res) {
+                gates[i] = Some(r);
+            }
         } else {
-            let mut seq = Vec::with_capacity(prepared.len());
-            for (tc, args) in &prepared {
-                if tc.name == "context.prune" {
+            for &i in &pending {
+                let (tc, args) = &prepared[i];
+                gates[i] = Some(if tc.name == "context.prune" {
                     // Handled inline below (mutates req.messages)
-                    seq.push(Ok(Outcome::Done {
+                    Ok(Outcome::Done {
                         result: ToolResult::ok(json!({"__context_prune__": true}), "prune"),
-                    }));
+                    })
                 } else {
-                    seq.push(rt.tools.call(&tool_agent, &tc.name, args.clone(), cx).await);
+                    rt.tools.call(&tool_agent, &tc.name, args.clone(), cx).await
+                });
+            }
+        }
+        let mut outcomes: Vec<std::result::Result<Outcome, Error>> = gates
+            .into_iter()
+            .map(|g| g.unwrap_or_else(|| Err(Error::Internal("tool call produced no outcome".into()))))
+            .collect();
+        // 4. Post-tool hooks (formatters, linters, tests) on successful calls; output goes to the model.
+        for (i, o) in outcomes.iter_mut().enumerate() {
+            let (tc, args) = &prepared[i];
+            let hooks = settings.post_hooks(&tc.name);
+            if hooks.is_empty() || tc.name == "context.prune" {
+                continue;
+            }
+            if let Ok(Outcome::Done { result }) = o {
+                if !result.ok {
+                    continue;
+                }
+                let mut notes = Vec::new();
+                for h in hooks {
+                    let r = run_hook(h, &tc.name, args, cx.workdir.as_deref()).await;
+                    let text = format!("{}{}", r.stdout.trim(), if r.stderr.trim().is_empty() { String::new() } else { format!("\n{}", r.stderr.trim()) });
+                    notes.push(json!({"hook": h.command, "exit_code": r.code, "output": text.chars().take(2_000).collect::<String>()}));
+                }
+                match result.output.as_object_mut() {
+                    Some(obj) => {
+                        obj.insert("post_hooks".into(), json!(notes));
+                    }
+                    None => result.output = json!({"result": result.output.clone(), "post_hooks": notes}),
                 }
             }
-            seq
-        };
+        }
 
         let mut prompted_results: Vec<String> = vec![];
         for ((tc, args), outcome) in prepared.into_iter().zip(outcomes.into_iter()) {
@@ -473,6 +760,20 @@ pub async fn run_tool_loop(
             }
         }
 
+        // Auto-compaction mid-task: past 85% of the model's working budget, shed older tool output
+        // (with a durable checkpoint first) instead of letting the provider truncate blindly.
+        let ctx_now = estimate_tokens(&req.messages) as usize;
+        if ctx_now > ctx_budget * 85 / 100 {
+            let objective = req.messages.iter().find(|m| m.role == Role::User).map(|m| m.content.clone());
+            let note = "[auto-compacted: older tool output removed to stay within the model's context window; re-read files if you need details]";
+            super::tasks::checkpoint(cx, objective.as_deref(), &evidence, Some(note));
+            let rep = prune_working_messages(&mut req.messages, 6, cfg.prune_min_chars, Some(note));
+            if rep.pruned_messages > 0 {
+                pruned_count += rep.pruned_messages;
+                on_think(format!("Compacted context: {} -> {} tokens", rep.tokens_before, rep.tokens_after), "phase");
+            }
+        }
+
         let cost_now = rt
             .llm
             .estimate_cost_usd(&agent.provider, &last_model, &usage);
@@ -507,9 +808,14 @@ pub async fn run_tool_loop(
         final_text = format!("Completed:\n{}", tool_summaries.join("\n"));
     }
 
-    let chars: Vec<char> = final_text.chars().collect();
-    for c in chars.chunks(40) {
-        on_chunk(c.iter().collect());
+    if !streamed_any {
+        let chars: Vec<char> = final_text.chars().collect();
+        for c in chars.chunks(40) {
+            on_chunk(c.iter().collect());
+        }
+    } else if final_text.trim() != last_turn_shown.trim() {
+        // The answer was streamed, but the final text differs (turn-limit note, tool summary).
+        on_chunk(format!("\n\n{}", final_text.trim()));
     }
 
     let elapsed_ms = loop_t0.elapsed().as_millis() as u64;
@@ -714,6 +1020,145 @@ mod tests {
         assert_eq!(res.pruned_count, 2, "both bulky 1500-char echo outputs should be pruned");
         assert!((res.cache_hit_ratio - 0.75).abs() < 0.01);
         assert_eq!(*streamed.lock().unwrap(), "All verified and pruned cleanly.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn visible_stream_hides_reasoning_even_across_chunk_boundaries() {
+        let mut v = VisibleStream::default();
+        let mut out = String::new();
+        for c in ["Hello <wo", "rk>secret plan</w", "ork> world", " <thi", "nk>x</think>!"] {
+            out.push_str(&v.push(c));
+        }
+        out.push_str(&v.finish());
+        assert_eq!(out, "Hello  world !");
+        assert_eq!(v.shown, out);
+        // A lone '<' that is not a tag is shown once the next chunk proves it.
+        let mut v = VisibleStream::default();
+        let mut out = v.push("a <");
+        out.push_str(&v.push(" b"));
+        out.push_str(&v.finish());
+        assert_eq!(out, "a < b");
+    }
+
+    struct CaptureHook(Mutex<Vec<(String, Value)>>);
+    impl ToolHook for CaptureHook {
+        fn on_tool_done(&self, name: &str, _args: &Value, result: &ToolResult) {
+            self.0.lock().unwrap().push((name.to_string(), result.output.clone()));
+        }
+    }
+
+    async fn scripted_rt(dir: &std::path::Path, script: Vec<LlmResponse>) -> Arc<Runtime> {
+        Runtime::builder()
+            .data_dir(dir)
+            .autodetect(false)
+            .background(false)
+            .provider(
+                Arc::new(ScriptedProvider(Mutex::new(script))),
+                ProviderConfig { id: "scripted".into(), kind: "scripted".into(), default_model: "scripted-1".into(), ..Default::default() },
+            )
+            .tool(crate::osar_tools::fn_tool(
+                "demo.echo",
+                "Echo a message",
+                json!({"type": "object", "properties": {"msg": {"type": "string"}}}),
+                Risk::Read,
+                |a: Value, _cx: Ctx| async move { Ok(ToolResult::ok(json!({"echo": a["msg"]}), "echoed")) },
+            ))
+            .build()
+            .await
+            .unwrap()
+    }
+
+    fn call(id: &str, name: &str, args: Value) -> LlmResponse {
+        LlmResponse {
+            model: "scripted-1".into(),
+            tool_calls: vec![ToolCall { id: id.into(), name: name.into(), args }],
+            ..Default::default()
+        }
+    }
+
+    fn say(text: &str) -> LlmResponse {
+        LlmResponse { text: text.into(), model: "scripted-1".into(), ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn subagent_runs_in_a_fresh_context_and_returns_its_report() {
+        let dir = std::env::temp_dir().join(format!("arh_sub_{}", crate::osar_core::new_id("t")));
+        let rt = scripted_rt(
+            &dir,
+            vec![
+                call("p1", "agent.task", json!({"description": "find the config", "prompt": "Where is the port set?"})),
+                say("The port is set in config/app.toml line 3."), // the sub-agent's whole run
+                say("Port lives in config/app.toml."),             // parent's final answer
+            ],
+        )
+        .await;
+        let agent = Agent { id: "a1".into(), provider: "scripted".into(), model: "scripted-1".into(), tools: vec!["*".into()], ..Default::default() };
+        let cx = Ctx { principal: Principal::user("t"), workdir: Some(dir.clone()), ..Default::default() };
+        let req = LlmRequest { messages: vec![Message::system("ARH"), Message::user("find the port")], ..Default::default() };
+        let cfg = LoopConfig { tools: vec![super::super::context::subagent_tool_spec()], ..Default::default() };
+        let hook = CaptureHook(Mutex::new(vec![]));
+        let res = run_tool_loop(&rt, &agent, &cx, req, cfg, &hook, &|_, _| {}, &|_| {}).await.unwrap();
+        assert_eq!(res.response.text, "Port lives in config/app.toml.");
+        let done = hook.0.lock().unwrap();
+        let (name, out) = &done[0];
+        assert_eq!(name, "agent.task");
+        assert_eq!(out["report"], "The port is set in config/app.toml line 3.");
+        assert_eq!(out["turns"], 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn permission_rules_deny_and_ask_before_the_tool_runs() {
+        let dir = std::env::temp_dir().join(format!("arh_perm_{}", crate::osar_core::new_id("t")));
+        std::fs::create_dir_all(dir.join(".arh")).unwrap();
+        std::fs::write(
+            dir.join(".arh").join("settings.json"),
+            r#"{"permissions": {"deny": ["demo.echo(*secret*)"], "ask": ["demo.echo(*deploy*)"]}}"#,
+        )
+        .unwrap();
+        let rt = scripted_rt(
+            &dir,
+            vec![
+                call("c1", "demo.echo", json!({"msg": "the secret key"})),
+                call("c2", "demo.echo", json!({"msg": "deploy now"})),
+                call("c3", "demo.echo", json!({"msg": "hello"})),
+                say("ok"),
+            ],
+        )
+        .await;
+        let agent = Agent { id: "a1".into(), provider: "scripted".into(), model: "scripted-1".into(), tools: vec!["demo.*".into()], ..Default::default() };
+        let cx = Ctx { principal: Principal::user("t"), workdir: Some(dir.clone()), ..Default::default() };
+        let req = LlmRequest { messages: vec![Message::system("ARH"), Message::user("go")], ..Default::default() };
+        let cfg = LoopConfig {
+            tools: rt.tools.specs().into_iter().filter(|t| t.name == "demo.echo").collect(),
+            granted_patterns: vec!["demo.*".into()],
+            ..Default::default()
+        };
+        let statuses = Mutex::new(Vec::<String>::new());
+        let hook = CaptureHook(Mutex::new(vec![]));
+        let res = run_tool_loop(
+            &rt,
+            &agent,
+            &cx,
+            req,
+            cfg,
+            &hook,
+            &|m, k| {
+                if k == "tool_done" {
+                    statuses.lock().unwrap().push(serde_json::from_str::<Value>(&m).unwrap()["status"].as_str().unwrap().to_string());
+                }
+            },
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(*statuses.lock().unwrap(), vec!["error", "waiting", "done"]);
+        assert_eq!(res.approvals_pending.len(), 1, "the `ask` rule creates a real approval request");
+        // Only the allowed call actually ran.
+        let ran = hook.0.lock().unwrap();
+        assert_eq!(ran.len(), 1);
+        assert_eq!(ran[0].1["echo"], "hello");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

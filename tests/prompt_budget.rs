@@ -18,9 +18,11 @@ async fn per_turn_overhead_stays_within_freehand_budgets() {
     let wd = std::env::temp_dir();
     let all = serde_json::to_string(&h.rt.tools.specs()).unwrap().len();
     let cases = [
-        ("local model, task", agent("ollama", "c5-qwen35-2b:latest"), "fix the failing test in src/lib.rs", 1200usize),
-        // Windows adds read/edit/write to the lean set (PowerShell file editing is fragile).
-        ("frontier model, task", agent("anthropic", "claude-opus-5-5"), "fix the failing test in src/lib.rs", if cfg!(windows) { 900 } else { 500 }),
+        // Core set incl. web.fetch + web.search (~+130 tok) and regex/glob search options.
+        ("local model, task", agent("ollama", "c5-qwen35-2b:latest"), "fix the failing test in src/lib.rs", 1350usize),
+        // Windows adds read/edit/write to the lean set (PowerShell file editing is fragile). The lean
+        // set also carries web.fetch, web.search and agent.task (~+250 tok; cached after turn 1).
+        ("frontier model, task", agent("anthropic", "claude-opus-5-5"), "fix the failing test in src/lib.rs", if cfg!(windows) { 1200 } else { 850 }),
         ("any model, \"hi\"", agent("ollama", "c5-qwen35-2b:latest"), "hi", 40),
     ];
     println!("before (every turn, every model): {} registered tools, ~{} tok of schemas", h.rt.tools.specs().len(), all / 4);

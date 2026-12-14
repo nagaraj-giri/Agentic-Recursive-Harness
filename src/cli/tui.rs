@@ -884,6 +884,18 @@ impl TuiApp {
         &mut self.tabs[self.active_tab]
     }
 
+    /// Working-context budget (tokens) for a provider/model: the model's real window, capped by
+    /// `ARH_WORKING_CONTEXT` (default 200K) so 1M-token models don't run every turn at full size.
+    fn ctx_budget_for(&self, provider: &str, model: &str) -> usize {
+        let agent = Agent { provider: provider.to_string(), model: model.to_string(), ..Default::default() };
+        arh::arh_harness::context::working_context_budget(self.harness.rt.llm.context_tokens(&agent))
+    }
+
+    fn ctx_budget(&self) -> usize {
+        let t = self.tab();
+        self.ctx_budget_for(&t.provider, &t.model)
+    }
+
     fn tab_by_id_mut(&mut self, id: usize) -> Option<&mut SessionTab> {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
@@ -1512,7 +1524,17 @@ impl TuiApp {
             t
         } else {
             // "hi"/"thanks" -> no tool schemas this turn (minimal cost); work -> full profile.
-            self.harness.tools_for_message(&agent, self.tab().mode, &prompt, &self.tab().history)
+            let mut t = self.harness.tools_for_message(&agent, self.tab().mode, &prompt, &self.tab().history);
+            // The board instruction tells the model to loop `task.next`: it must have those tools.
+            if self.tab().board_active && !t.is_empty() {
+                for s in self.harness.task_tools() {
+                    if !t.iter().any(|x| x.name == s.name) {
+                        t.push(s);
+                    }
+                }
+                t.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+            t
         };
         let read_tool_names: std::collections::HashSet<String> = tools
             .iter()
@@ -1523,8 +1545,8 @@ impl TuiApp {
         let req = LlmRequest {
             messages,
             cache_system: true,
-            max_tokens: Some(4096),
-            timeout_secs: Some(300),
+            max_tokens: None,
+            timeout_secs: Some(900),
             ..Default::default()
         };
         let mut principal = Principal::user(&self.user);
@@ -2164,13 +2186,14 @@ impl TuiApp {
                     .map(|m| (m.content.len() / 4) as u64)
                     .sum();
                 let total = estimate_tokens(&tab.history);
-                let pct = (total as f64 / 48_000.0 * 100.0).min(100.0);
+                let budget = self.ctx_budget();
+                let pct = (total as f64 / budget as f64 * 100.0).min(100.0);
                 let pad_chars = std::fs::read_to_string(self.workdir.join(".arh_scratchpad.md"))
                     .map(|s| s.len())
                     .unwrap_or(0);
                 let msg_count = tab.history.len();
                 self.push_system(format!(
-                    "Context Window Breakdown ({total} / 48,000 est. tok · {pct:.1}%):\n\
+                    "Context Window Breakdown ({total} / {budget} est. tok · {pct:.1}%):\n\
                      • System + Skills + ARH.md: ~{sys_tok} tok\n\
                      • User & Assistant turns:   ~{chat_tok} tok ({msg_count} msgs)\n\
                      • Tool outputs in window:   ~{tool_tok} tok\n\
@@ -3133,10 +3156,16 @@ impl TuiApp {
                         }
                     }
                     // Background compaction (opencode-style): summary written ahead at 60% of the
-                    // 48K budget, applied automatically at 85% so the session never pauses for it.
+                    // model's working budget, applied automatically at 85% so the session never pauses.
+                    let budget = self
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == tab_id)
+                        .map(|t| self.ctx_budget_for(&t.provider, &t.model))
+                        .unwrap_or(48_000) as u64;
                     if let Some(t) = self.tab_by_id_mut(tab_id) {
                         let ctx = t.meter.ctx_tokens;
-                        if ctx > 40_800 {
+                        if ctx > budget * 85 / 100 {
                             let note = t.held_summary.take();
                             let r = prune_working_messages(&mut t.history, 6, 400, note.as_deref());
                             t.meter.ctx_tokens = r.tokens_after;
@@ -3144,7 +3173,7 @@ impl TuiApp {
                             t.feed.push(FeedEntry::System(format!(
                                 "Background compaction applied: {} -> {} est. tokens.", r.tokens_before, r.tokens_after
                             )));
-                        } else if ctx > 28_800 && !t.summary_pending && t.held_summary.is_none() {
+                        } else if ctx > budget * 60 / 100 && !t.summary_pending && t.held_summary.is_none() {
                             t.summary_pending = true;
                             let hist = t.history.clone();
                             let rt = rt.clone();
@@ -4838,7 +4867,9 @@ impl TuiApp {
         let border = Style::default().fg(self.theme.border.color());
 
         let ctx_k = tab.meter.ctx_tokens as f64 / 1000.0;
-        let ratio = (tab.meter.ctx_tokens as f64 / 48_000.0).clamp(0.0, 1.0);
+        let budget = self.ctx_budget();
+        let budget_k = budget / 1000;
+        let ratio = (tab.meter.ctx_tokens as f64 / budget as f64).clamp(0.0, 1.0);
         let gauge = Gauge::default()
             .block(
                 Block::default()
@@ -4852,7 +4883,7 @@ impl TuiApp {
                 self.theme.accent.color()
             }))
             .ratio(ratio)
-            .label(format!("{ctx_k:.1}K / 48K tok"));
+            .label(format!("{ctx_k:.1}K / {budget_k}K tok"));
         f.render_widget(gauge, sections[0]);
 
         let meter_lines = vec![
@@ -5094,7 +5125,8 @@ impl TuiApp {
         let (done_t, total_t) = g.progress();
         let footer1 = Line::from(Span::styled(
             format!(
-                " Context {ctx_k:.1}K / 48K  ·  Tasks {done_t}/{total_t}  ·  Skin: {}",
+                " Context {ctx_k:.1}K / {}K  ·  Tasks {done_t}/{total_t}  ·  Skin: {}",
+                self.ctx_budget() / 1000,
                 self.theme.name
             ),
             Style::default().fg(self.theme.muted.color()),

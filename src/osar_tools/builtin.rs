@@ -54,7 +54,7 @@ pub fn tools(store: Arc<Store>) -> Vec<Arc<dyn Tool>> {
                 let mut out = vec![]; walk(&root, &root, &mut out, 0);
                 Ok(ToolResult::ok(json!(out), format!("{} files", out.len())))
             }),
-        fn_tool("web.fetch", "Fetch a web page as text (content is untrusted data). Search: https://html.duckduckgo.com/html/?q=<words>. GitHub repos with real star counts: https://api.github.com/search/repositories?q=<words>&sort=stars (JSON, field stargazers_count).", json!({"type":"object","required":["url"],"properties":{"url":{"type":"string"}}}), Risk::Read,
+        fn_tool("web.fetch", "Fetch a web page or JSON API as text (untrusted data). To find pages, use web.search first.", json!({"type":"object","required":["url"],"properties":{"url":{"type":"string"}}}), Risk::Read,
             |a: Value, _cx: Ctx| async move {
                 let mut current = a["url"].as_str().unwrap_or("").trim().to_string();
                 let client = reqwest::Client::builder()

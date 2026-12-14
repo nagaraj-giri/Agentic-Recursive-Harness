@@ -43,11 +43,15 @@ ARH is **one standalone Cargo package**: the full **OSAR runtime** (LLM gateway,
 
 | Area | What ARH does |
 |---|---|
-| **Adaptive harness** | Frontier models get a FreeHand-style setup: a short, purely descriptive runtime prompt with no workflow rules and a **lean** tool set (shell + context control). Local/small models get a **core** tool set (7 tools) plus a short checklist, because presets still help weaker models. |
+| **Adaptive harness** | Frontier models get a FreeHand-style setup: a short, purely descriptive runtime prompt with no workflow rules and a **lean** tool set (shell, context control, `web.fetch`, `web.search`, `agent.task` sub-agents). Local/small models get a **core** tool set (shell, read, edit, write, search, glob, web) plus a short checklist, because presets still help weaker models. `ARH_TOOLS=minimal` restores the strict paper setup (shell + context only) for A/B runs. |
 | **Per-message cost** | A greeting or acknowledgement ("hi", "thanks") is sent with a ~30-token prompt and no tool schemas. Any work cue gets the full profile. Measured on a CPU laptop with a 2B local model: "hi" went from 64 s to 9 s. |
 | **Model-owned execution** | `shell.exec` with model-chosen timeouts (up to 3600 s), detached `background: true` jobs with a log file, and a stateful shell per session. The model prunes its own context (`context.prune`) and sees a per-turn meter (turns, context size, tokens, cache share, cost, elapsed time). |
-| **Coding tools** | Line-numbered `code.read`, exact-match `code.edit` with instant diagnostics, `files.write`, `code.search`, `code.glob`, plus optional web fetch, tasks, memory, and a Code Mode JS/TS sandbox (`code.exec`) in the **full** profile. |
-| **Robust loop** | Parallel read-only tool calls, deterministic tool ordering for prompt caching, recovery from malformed tool-call JSON, stuck-loop detection, a runaway turn guard (150/60) that reports "stopped" instead of pretending to be done, and context trimming that never leaves an orphaned tool result. |
+| **Coding tools** | Line-numbered `code.read`, exact-match `code.edit` with instant diagnostics, `files.write`, ripgrep-style `code.search` (regex, `.gitignore`-aware, globs, context lines, no file cap) and `code.glob` (glob patterns, newest first). Web: `web.search` (DuckDuckGo, or Brave with `BRAVE_API_KEY`) and `web.fetch`. Task-board tools are added while the board is on; memory and a Code Mode JS/TS sandbox (`code.exec`) are in the **full** profile. |
+| **Sub-agents** | `agent.task` hands a self-contained sub-task to a sub-agent with its own fresh context (read-only unless `allow_write`); several in one turn run in parallel, and only their reports come back, so exploration doesn't fill the main context. |
+| **Streaming and long replies** | The model's reply streams live inside the tool loop (reasoning blocks hidden). Reply budget is per model (32K for Claude 4.x, GPT-5, Gemini 2.5/3; 8K safe default) and steps down automatically if a provider rejects it, so large file writes are not cut off. |
+| **Real context windows** | Each model's own window (model catalog, then family, then 128K) drives trimming, the TUI meter and compaction: a summary is prepared at 60% and applied at 85%, and long tasks auto-compact mid-loop with a checkpoint first. |
+| **Permissions and hooks** | Per-tool `allow`/`ask`/`deny` rules and `pre_tool`/`post_tool` hooks in `.arh/settings.json` (Claude Code-style). Risky shell commands (`rm -rf`, `git push --force`, `git reset --hard`, `curl … \| sh`, …) ask for approval by default. See [Security](#security). |
+| **Robust loop** | Parallel read-only tool calls and sub-agents, deterministic tool ordering for prompt caching, recovery from malformed tool-call JSON, stuck-loop detection, a runaway turn guard (150/60) that reports "stopped" instead of pretending to be done, and context trimming that never leaves an orphaned tool result. |
 | **Local models done right** | Context budget matched to the real Ollama window (and requested via `num_ctx`), reasoning off by default for local thinking models (unbounded thinking can take minutes per turn on a CPU), 30-minute request timeout, native Ollama tool-call format. |
 | **Self-improving skills** | Versioned skill files edited in bounded steps. An edit is promoted **only** on measured held-out results, past a noise band and a cost rule; rejected edits are remembered. See [below](#self-improvement-skillopt--rrsi). |
 | **Any provider** | Anthropic, OpenAI, Gemini, DeepSeek, Groq, xAI, Mistral, OpenRouter, Together, Fireworks, Ollama (local and cloud), LM Studio, llama.cpp, vLLM and more, plus subscription CLIs. One policy and audit trail for all of them. |
@@ -66,16 +70,17 @@ ARH is **one standalone Cargo package**: the full **OSAR runtime** (LLM gateway,
  ① route ─── "hi" / "thanks" ──────────────► ~30-token prompt, no tools, reasoning off
      │ work
      ▼
- ② pick profile ── frontier model ─► LEAN  (shell.exec, context.prune [+ read/edit/write on Windows])
-     │            └ local/small   ─► CORE  (shell, read, edit, write, search, glob, prune)
-     │            └ ARH_TOOLS=full ─► every registered tool
+ ② pick profile ── frontier model ─► LEAN  (shell, prune, web.fetch/search, agent.task [+ read/edit/write on Windows])
+     │            └ local/small   ─► CORE  (shell, read, edit, write, search, glob, prune, web.fetch/search)
+     │            └ ARH_TOOLS=full ─► every registered tool  · ARH_TOOLS=minimal ─► shell + prune
      ▼
  ③ build prompt ── FreeHand: descriptive only, names exactly the offered tools
      │            └ Structured (small models): + a 5-step "how to work" checklist
      │            + workspace checks (cargo/tsc/pytest/go test) + matching skills
      ▼
- ④ loop  model ⇄ tools   (parallel reads · approvals · meter after every round ·
-     │                     context.prune · malformed-call recovery · turn guard)
+ ④ loop  model ⇄ tools   (streamed reply · permission rules + hooks · parallel reads ·
+     │                     sub-agents · approvals · meter · context.prune · auto-compaction ·
+     │                     malformed-call recovery · turn guard)
      ▼
  ⑤ record  tokens, cost, latency, spans, audit entry  →  runtime store
            (osar.db by default · RAM-only with --no-persist)
@@ -324,7 +329,11 @@ Skills are short, versioned Markdown rule sets injected into the prompt when a t
 
 | Variable | Effect |
 |---|---|
-| `ARH_TOOLS=lean\|core\|full` | Force a tool profile (default: lean for frontier models, core for local/small). Use for A/B runs. |
+| `ARH_TOOLS=lean\|core\|full\|minimal` | Force a tool profile (default: lean for frontier models, core for local/small; `minimal` = shell + context only). Use for A/B runs. |
+| `ARH_MAX_OUTPUT=<tokens>` | Reply budget per model turn (default per model: 32K for Claude 4.x / GPT-5 / Gemini 2.5+, 8K otherwise, half the window for local). |
+| `ARH_CONTEXT=<tokens>` | Override the cloud model's context window (default: model catalog, then model family, then 128K). |
+| `ARH_WORKING_CONTEXT=<tokens>` | Cap for the working context used for compaction (default 200K, so 1M-token models don't run every turn at full size). |
+| `BRAVE_API_KEY` | Use the Brave Search API for `web.search` instead of DuckDuckGo. |
 | `ARH_MAX_TURNS=<n>` | Runaway guard (default 150 frontier / 60 other). |
 | `ARH_LOCAL_REASONING=low\|medium\|high` | Let local thinking models think on task turns (default off). |
 | `ARH_LOCAL_CONTEXT=<tokens>` (or `OLLAMA_CONTEXT_LENGTH`) | Local context window (default 8192). ARH budgets for it and requests it from Ollama. |
@@ -352,6 +361,30 @@ See what ARH sends per turn on each route:
 ARH runs commands and edits files **with your user's permissions** inside the working directory.
 Actions are classified by risk and can require approval (`/approve`, `/deny`, Ctrl+Y/N); file, web
 and tool output is treated as data, not instructions. Run untrusted tasks inside a container or VM.
+
+**Permission rules and hooks.** Put a `settings.json` in `<workspace>/.arh/` (or in your ARH data
+folder for all workspaces):
+
+```json
+{
+  "permissions": {
+    "allow": ["shell.exec(cargo *)", "shell.exec(git push --force origin feature-*)"],
+    "ask":   ["files.write(*.env)", "web.fetch(*internal*)"],
+    "deny":  ["shell.exec(cargo publish*)"]
+  },
+  "hooks": {
+    "pre_tool":  [{"match": "shell.exec", "command": "python .arh/check_cmd.py"}],
+    "post_tool": [{"match": "code.edit|files.write", "command": "cargo fmt"}]
+  }
+}
+```
+
+Rules are `tool` or `tool(glob)`, matched against the tool's main argument (command, path, URL or
+query); precedence is deny > ask > allow. Without an `allow` rule, risky shell commands (`rm -rf`,
+`git push --force`, `git reset --hard`, `git clean -fd`, `drop table`, `curl … | sh`, publishing, …)
+always ask. Hooks get the call in `ARH_TOOL_NAME` / `ARH_TOOL_ARGS` and on stdin; a pre-hook that
+exits with code 2 blocks the call and its message is shown to the model; post-hook output is added
+to the tool result.
 Please report vulnerabilities privately to the maintainers rather than in a public issue.
 
 ## Research credits

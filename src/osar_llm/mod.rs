@@ -229,13 +229,84 @@ pub fn local_context_tokens(cfg: &ProviderConfig) -> Option<usize> {
     Some(env("ARH_LOCAL_CONTEXT").or_else(|| env("OLLAMA_CONTEXT_LENGTH")).unwrap_or(8192).max(2048))
 }
 
+fn env_usize(k: &str) -> Option<usize> {
+    std::env::var(k).ok().and_then(|v| v.trim().parse::<usize>().ok())
+}
+
+/// Context window (tokens) of `model` on this provider. Order: local runtime setting, then
+/// `ARH_CONTEXT`, then the model catalog, then the model family, then a safe 128K default.
+pub fn model_context_tokens(cfg: &ProviderConfig, model: &str) -> usize {
+    if let Some(local) = local_context_tokens(cfg) {
+        return local;
+    }
+    if let Some(v) = env_usize("ARH_CONTEXT") {
+        return v.max(4_096);
+    }
+    let m = if model.is_empty() { cfg.default_model.as_str() } else { model };
+    if !m.is_empty() {
+        if let Some(e) = lookup_model_catalog(m) {
+            return e.context_k as usize * 1000;
+        }
+    }
+    let n = format!("{} {} {}", m, cfg.cli_tool, cfg.preset).to_lowercase();
+    if n.contains("gemini") || n.contains("gpt-4.1") || n.contains("deepseek-v4") {
+        1_000_000
+    } else if n.contains("gpt-5") || n.contains("codex") {
+        400_000
+    } else if n.contains("qwen3-coder") || n.contains("kimi") || n.contains("grok-4") || n.contains("codestral") {
+        256_000
+    } else if n.contains("claude") || n.contains("o3") || n.contains("o4") || n.contains("glm") {
+        200_000
+    } else {
+        128_000
+    }
+}
+
+/// Default reply budget (tokens) for one model turn. Big enough that writing a large file in one
+/// tool call is not cut off, but within each family's documented maximum (a value above it is an
+/// HTTP 400). `ARH_MAX_OUTPUT` overrides; the gateway also steps down if a provider rejects it.
+pub fn max_output_tokens(cfg: &ProviderConfig, model: &str) -> u32 {
+    if let Some(v) = env_usize("ARH_MAX_OUTPUT") {
+        return v.clamp(256, 200_000) as u32;
+    }
+    if let Some(ctx) = local_context_tokens(cfg) {
+        return (ctx / 2).clamp(1_024, 8_192) as u32;
+    }
+    let m = if model.is_empty() { cfg.default_model.as_str() } else { model }.to_lowercase();
+    if m.contains("claude-3-5") || m.contains("claude-3-haiku") || m.contains("deepseek-chat") || m.contains("deepseek-v3")
+        || m.contains("gemini-2.0") || m.contains("llama") || m.contains("mixtral") || m.contains("gemma")
+    {
+        8_192
+    } else if m.contains("claude") || m.contains("gpt-5") || m.contains("gpt-4.1") || m.contains("o3") || m.contains("o4")
+        || m.contains("gemini-2.5") || m.contains("gemini-3") || m.contains("deepseek-reasoner") || m.contains("deepseek-r1")
+        || m.contains("deepseek-v4") || m.contains("qwen3-coder") || m.contains("codex")
+    {
+        32_000
+    } else if m.contains("kimi") || m.contains("glm") || m.contains("grok") || m.contains("qwen") || m.contains("devstral") || m.contains("codestral") {
+        16_384
+    } else {
+        8_192
+    }
+}
+
+/// Did the provider reject the requested reply length? (Then the gateway retries smaller.)
+pub fn is_output_limit_error(e: &Error) -> bool {
+    let m = e.to_string().to_lowercase();
+    (m.contains("max_tokens") || m.contains("max_completion_tokens") || m.contains("maxoutputtokens") || m.contains("max_output_tokens") || m.contains("num_predict"))
+        && (m.contains("400") || m.contains("invalid") || m.contains("exceed") || m.contains("too large") || m.contains("maximum") || m.contains("less than"))
+}
+
 /// Character budget for messages: the model's window minus tool schemas and the reply reserve.
-/// Local windows are measured at ~3 chars/token (conservative for code); cloud models keep 360K.
+/// Local windows are measured at ~3 chars/token (conservative for code), cloud at ~3.5.
 pub fn message_char_budget(cfg: &ProviderConfig, req: &LlmRequest) -> usize {
-    let Some(ctx) = local_context_tokens(cfg) else { return 360_000 };
     let tools_chars = if req.tools.is_empty() { 0 } else { serde_json::to_string(&req.tools).map(|s| s.len()).unwrap_or(0) };
-    let reply_reserve = req.max_tokens.unwrap_or(1024).min(ctx as u32 / 4) as usize;
-    (ctx.saturating_sub(reply_reserve) * 3).saturating_sub(tools_chars).max(4_000)
+    if let Some(ctx) = local_context_tokens(cfg) {
+        let reply_reserve = req.max_tokens.unwrap_or(1024).min(ctx as u32 / 4) as usize;
+        return (ctx.saturating_sub(reply_reserve) * 3).saturating_sub(tools_chars).max(4_000);
+    }
+    let ctx = model_context_tokens(cfg, &req.model);
+    let reply_reserve = req.max_tokens.map(|t| t as usize).unwrap_or(8_192).min(ctx / 4);
+    (ctx.saturating_sub(reply_reserve) * 7 / 2).saturating_sub(tools_chars).max(16_000)
 }
 
 /// Compact/trim middle messages when a conversation exceeds the character budget (~4 chars/token).
@@ -446,6 +517,22 @@ impl Gateway {
         v
     }
 
+    /// Context window (tokens) of the primary provider/model resolved for an agent.
+    pub fn context_tokens(&self, agent: &Agent) -> usize {
+        self.chain(agent)
+            .first()
+            .and_then(|(pid, model)| self.get(pid).map(|(_, cfg)| model_context_tokens(&cfg, model)))
+            .unwrap_or(128_000)
+    }
+
+    /// Default reply budget (tokens) of the primary provider/model resolved for an agent.
+    pub fn output_tokens(&self, agent: &Agent) -> u32 {
+        self.chain(agent)
+            .first()
+            .and_then(|(pid, model)| self.get(pid).map(|(_, cfg)| max_output_tokens(&cfg, model)))
+            .unwrap_or(8_192)
+    }
+
     /// Capabilities of the primary provider resolved for an agent.
     pub fn agent_caps(&self, agent: &Agent) -> crate::osar_core::Caps {
         self.chain(agent).first().and_then(|(pid, _)| self.get(pid)).map(|(p, _)| p.caps()).unwrap_or_default()
@@ -497,8 +584,11 @@ impl Gateway {
         if self.breaker_open(provider) {
             return Err(Error::Provider(format!("provider {provider} temporarily paused by circuit breaker")));
         }
-        let max_chars = message_char_budget(&cfg, req);
         let mut req_owned = req.clone();
+        if req_owned.max_tokens.is_none() {
+            req_owned.max_tokens = Some(max_output_tokens(&cfg, &req_owned.model));
+        }
+        let max_chars = message_char_budget(&cfg, &req_owned);
         req_owned.messages = trim_to_budget(&req.messages, max_chars);
         let sem = self.limits.read().unwrap_or_else(|e| e.into_inner()).get(provider).cloned().unwrap_or_else(|| Arc::new(Semaphore::new(2)));
         let mut sp = self.tel.start(format!("chat {}", req_owned.model), "llm", cx);
@@ -520,6 +610,12 @@ impl Gateway {
             };
             match res {
                 Ok(ok) => { r = Ok(ok); break; }
+                // Reply budget above this model's maximum: step down (32k → 16k → 8k → 4k) and retry.
+                Err(e) if attempt < delays.len() && is_output_limit_error(&e) && req_owned.max_tokens.is_some_and(|t| t > 4_096)
+                    && !emitted.load(std::sync::atomic::Ordering::SeqCst) => {
+                    req_owned.max_tokens = req_owned.max_tokens.map(|t| (t / 2).max(4_096));
+                    r = Err(e);
+                }
                 Err(e) if attempt < delays.len() && is_transient(&e) && !emitted.load(std::sync::atomic::Ordering::SeqCst) => {
                     let wait_ms = parse_retry_after_ms(&e).unwrap_or(delays[attempt]);
                     tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
@@ -737,10 +833,37 @@ mod tests {
             // 8192-token window, 1024 reserved for the reply, ~3 chars/token.
             assert_eq!(message_char_budget(&cfg("ollama"), &req), (8192 - 1024) * 3);
         }
-        assert_eq!(message_char_budget(&cfg("openai"), &req), 360_000);
+        if std::env::var("ARH_CONTEXT").is_err() {
+            // Cloud: the model's own window (catalog / family), ~3.5 chars/token, minus the reply.
+            assert_eq!(message_char_budget(&cfg("openai"), &req), (128_000 - 1024) * 7 / 2, "unknown model -> 128K");
+            let gpt5 = LlmRequest { model: "gpt-5".into(), ..req.clone() };
+            assert_eq!(message_char_budget(&cfg("openai"), &gpt5), (400_000 - 1024) * 7 / 2);
+            let claude = LlmRequest { model: "claude-sonnet-4-5".into(), ..req.clone() };
+            assert_eq!(model_context_tokens(&cfg("anthropic"), &claude.model), 200_000);
+        }
         // Tool schemas share the window, so they shrink the message budget.
         let with_tools = LlmRequest { tools: vec![crate::osar_core::ToolSpec { name: "t".into(), description: "d".repeat(3000), params: json!({}), risk: crate::osar_core::Risk::Read, source: "x".into(), path_args: vec![] }], ..req.clone() };
         assert!(message_char_budget(&cfg("ollama"), &with_tools) < message_char_budget(&cfg("ollama"), &req));
+    }
+
+    #[test]
+    fn output_budget_is_per_model_and_limit_errors_are_recognised() {
+        if std::env::var("ARH_MAX_OUTPUT").is_ok() {
+            return;
+        }
+        let cfg = |preset: &str| ProviderConfig { id: preset.into(), preset: preset.into(), ..Default::default() };
+        assert_eq!(max_output_tokens(&cfg("anthropic"), "claude-sonnet-4-5"), 32_000);
+        assert_eq!(max_output_tokens(&cfg("anthropic"), "claude-3-5-haiku-latest"), 8_192);
+        assert_eq!(max_output_tokens(&cfg("openai"), "gpt-5"), 32_000);
+        assert_eq!(max_output_tokens(&cfg("deepseek"), "deepseek-chat"), 8_192);
+        assert_eq!(max_output_tokens(&cfg("groq"), "llama-3.3-70b-versatile"), 8_192);
+        assert_eq!(max_output_tokens(&cfg("custom"), "some-new-model"), 8_192, "unknown -> safe default");
+        if std::env::var("ARH_LOCAL_CONTEXT").is_err() && std::env::var("OLLAMA_CONTEXT_LENGTH").is_err() {
+            assert_eq!(max_output_tokens(&cfg("ollama"), "qwen3:8b"), 4_096, "local: half the 8K window");
+        }
+        assert!(is_output_limit_error(&Error::Provider("HTTP 400: max_tokens: 32000 > 8192, which is the maximum allowed".into())));
+        assert!(is_output_limit_error(&Error::Provider("invalid_request_error: max_completion_tokens is too large".into())));
+        assert!(!is_output_limit_error(&Error::Provider("HTTP 500 internal".into())));
     }
 
     #[test]

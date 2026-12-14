@@ -210,6 +210,18 @@ fn parse_openai_tool_calls(arr: Option<&Vec<Value>>, map: &std::collections::Has
 /// Works with OpenAI, Groq, DeepSeek, Mistral, xAI, OpenRouter, Together, Fireworks, Ollama, LM Studio, vLLM…
 pub struct OpenAiCompat { pub id: String, pub base_url: String, pub key: Option<String>, pub json_mode: bool, pub local: bool, pub ollama: bool }
 
+/// OpenAI's own API rejects `max_tokens` for reasoning-era models (gpt-5, o-series, gpt-4.1)
+/// and wants `max_completion_tokens`; other OpenAI-compatible servers still expect `max_tokens`.
+fn openai_max_tokens_key(base_url: &str, model: &str) -> &'static str {
+    let m = model.to_lowercase();
+    let reasoning_era = m.starts_with("gpt-5") || m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || m.starts_with("gpt-4.1");
+    if base_url.contains("api.openai.com") || (reasoning_era && base_url.contains("openai.azure.com")) {
+        "max_completion_tokens"
+    } else {
+        "max_tokens"
+    }
+}
+
 /// Ollama native `/api/chat` extras:
 /// - `think`: reasoning off for `reasoning_effort = "none"`, on otherwise (unset = model default).
 /// - `options.num_ctx`: when the user raised the window (`ARH_LOCAL_CONTEXT` / `OLLAMA_CONTEXT_LENGTH`),
@@ -289,7 +301,7 @@ impl Provider for OpenAiCompat {
         }
         let mut body = json!({"model": r.model, "messages": msgs});
         if !r.tools.is_empty() { body["tools"] = json!(openai_tools(&r.tools)); }
-        if let Some(t) = r.max_tokens { body["max_tokens"] = json!(t); }
+        if let Some(t) = r.max_tokens { body[openai_max_tokens_key(&self.base_url, &r.model)] = json!(t); }
         if let Some(t) = r.temperature { body["temperature"] = json!(t); }
         if r.json_schema.is_some() && self.json_mode && r.tools.is_empty() { body["response_format"] = json!({"type": "json_object"}); }
         if let Some(e) = &r.reasoning_effort { body["reasoning_effort"] = json!(e); }
@@ -373,7 +385,7 @@ impl Provider for OpenAiCompat {
         }
         let mut body = json!({"model": r.model, "messages": msgs, "stream": true, "stream_options": {"include_usage": true}});
         if !r.tools.is_empty() { body["tools"] = json!(openai_tools(&r.tools)); }
-        if let Some(t) = r.max_tokens { body["max_tokens"] = json!(t); }
+        if let Some(t) = r.max_tokens { body[openai_max_tokens_key(&self.base_url, &r.model)] = json!(t); }
         if let Some(t) = r.temperature { body["temperature"] = json!(t); }
         if let Some(e) = &r.reasoning_effort { body["reasoning_effort"] = json!(e); }
         let mut rq = http().post(format!("{}/chat/completions", self.base_url.trim_end_matches('/'))).json(&body).timeout(secs(r));
