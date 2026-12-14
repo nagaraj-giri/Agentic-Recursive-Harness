@@ -176,6 +176,12 @@ struct SavedSession {
 
 #[derive(Debug, Clone)]
 enum UiEvent {
+    /// A chat-loop approval was decided; `follow_up` goes back to the agent so it continues.
+    ApprovalResolved {
+        tab_id: usize,
+        msg: String,
+        follow_up: String,
+    },
     ThinkPhase {
         tab_id: usize,
         phase: String,
@@ -2997,25 +3003,60 @@ impl TuiApp {
         };
         self.pending_approvals.remove(0);
         let tab_id = self.tab().id;
+        let workdir = self.tab().workdir.clone();
         let rt = self.harness.rt.clone();
         let by = Principal::user(&self.user);
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            match rt.decide(&item.id, approve, &by).await {
-                Ok(_) => {
-                    let verb = if approve { "Approved" } else { "Denied" };
-                    let _ = tx.send(UiEvent::SystemNotice {
-                        tab_id,
-                        msg: format!("{verb} `{}` ({})", item.tool, item.id),
-                    });
+            let verb = if approve { "Approved" } else { "Denied" };
+            // Approvals raised inside the chat's tool loop are not runtime jobs: record the
+            // decision, run the approved call here, and hand the outcome back to the agent.
+            let row = rt.store.approval(&item.id).ok();
+            let is_job = row
+                .as_ref()
+                .and_then(|a| a["job_id"].as_str())
+                .is_some_and(|j| rt.store.job(j).is_ok());
+            if is_job {
+                match rt.decide(&item.id, approve, &by).await {
+                    Ok(_) => {
+                        let _ = tx.send(UiEvent::SystemNotice { tab_id, msg: format!("{verb} `{}` ({})", item.tool, item.id) });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(UiEvent::Error { tab_id, err: format!("approval decision failed: {e}") });
+                    }
                 }
-                Err(e) => {
-                    let _ = tx.send(UiEvent::Error {
-                        tab_id,
-                        err: format!("approval decision failed: {e}"),
-                    });
-                }
+                return;
             }
+            if let Err(e) = rt.store.decide_approval(&item.id, approve, &by.actor()) {
+                let _ = tx.send(UiEvent::Error { tab_id, err: format!("approval decision failed: {e}") });
+                return;
+            }
+            let _ = rt.store.audit(&by.actor(), if approve { "approval.approve" } else { "approval.deny" }, &item.id, &serde_json::json!({"tool": item.tool}));
+            let follow_up = if approve {
+                let agent_id = row.as_ref().and_then(|a| a["agent_id"].as_str()).unwrap_or("arh-cli").to_string();
+                let agent = rt.store.agent(&agent_id).unwrap_or(Agent { id: agent_id, tools: vec!["*".into()], ..Default::default() });
+                let mut principal = by.clone();
+                principal.job_id = Some(format!("tab-{tab_id}"));
+                let cx = Ctx { principal, workdir: Some(workdir), ..Default::default() };
+                match rt.tools.run_approved(&agent, &item.id, &cx).await {
+                    Ok(r) => {
+                        let out: String = serde_json::to_string(&r.output).unwrap_or_default().chars().take(4_000).collect();
+                        format!(
+                            "[approval] I approved `{}`. It ran ({}). Result:\n{out}\nContinue the task from here.",
+                            item.tool,
+                            if r.ok { "ok" } else { "failed" }
+                        )
+                    }
+                    Err(e) => format!("[approval] I approved `{}` but it could not run: {e}. Continue another way.", item.tool),
+                }
+            } else {
+                format!("[approval] I denied `{}`. Do not retry it; continue another way or finish.", item.tool)
+            };
+            let _ = tx.send(UiEvent::ApprovalResolved {
+                tab_id,
+                msg: format!("{verb} `{}` ({})", item.tool, item.id),
+                follow_up,
+            });
         });
     }
 
@@ -3024,6 +3065,15 @@ impl TuiApp {
         while let Ok(ev) = self.rx.try_recv() {
             any = true;
             match ev {
+                UiEvent::ApprovalResolved { tab_id, msg, follow_up } => {
+                    if let Some(t) = self.tab_by_id_mut(tab_id) {
+                        t.feed.push(FeedEntry::System(msg));
+                        // Sent when the tab is idle (same path as a queued prompt).
+                        if t.queued_prompt.is_none() {
+                            t.queued_prompt = Some(follow_up);
+                        }
+                    }
+                }
                 UiEvent::ThinkPhase { tab_id, phase } => {
                     if let Some(t) = self.tab_by_id_mut(tab_id) {
                         t.status_phase = phase;

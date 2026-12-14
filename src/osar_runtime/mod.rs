@@ -308,7 +308,22 @@ impl Runtime {
         let a = self.store.decide_approval(approval_id, approve, &by.actor())?;
         self.store.audit(&by.actor(), if approve { "approval.approve" } else { "approval.deny" }, approval_id, &json!({"tool": a["tool"]}))?;
         let Some(job_id) = a["job_id"].as_str().map(String::from) else { return Ok(a) };
-        let mut job = self.store.job(&job_id)?;
+        let mut job = match self.store.job(&job_id) {
+            Ok(j) => j,
+            // Raised by a harness chat loop (e.g. job id `tab-1`), not by a runtime job: there is
+            // no job to resume, so run the approved call directly in the current directory.
+            Err(_) => {
+                let mut a = a;
+                if approve {
+                    let agent_id = a["agent_id"].as_str().unwrap_or("arh-cli").to_string();
+                    let agent = self.store.agent(&agent_id).unwrap_or(Agent { id: agent_id, tools: vec!["*".into()], ..Default::default() });
+                    let cx = Ctx { principal: by.clone(), workdir: std::env::current_dir().ok(), ..Default::default() };
+                    let r = self.tools.run_approved(&agent, approval_id, &cx).await?;
+                    a["result"] = json!(r);
+                }
+                return Ok(a);
+            }
+        };
         let agent = self.store.agent(a["agent_id"].as_str().unwrap_or_default())?;
         let cx = self.ctx(&job, &agent);
         let out = if approve {
