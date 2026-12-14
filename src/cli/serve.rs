@@ -8,7 +8,7 @@
 //!   - `GET /sessions/{id}/events` (real-time SSE stream)
 //!   - `POST /approvals/{id}`
 //! - `arh attach <url> [--token <secret>]` — lightweight terminal client streaming SSE responses.
-use arh::arh_harness::{run_tool_loop, Harness, HarnessMode, LoopConfig, TaskGraph, ToolHook};
+use arh::arh_harness::{Harness, HarnessMode, LoopConfig, TaskGraph, ToolHook};
 use axum::{
     extract::{Path as AxumPath, State},
     http::{HeaderMap, StatusCode},
@@ -258,8 +258,8 @@ async fn post_message(
         let tx_think = tx.clone();
         let tx_chunk = tx.clone();
 
-        match run_tool_loop(
-            &st_bg.harness.rt,
+        match st_bg.harness.run_with_memory(
+            &prompt,
             &agent,
             &cx,
             llm_req,

@@ -17,6 +17,7 @@ pub mod context;
 pub mod lessons;
 pub mod diagnostics;
 pub mod loop_engine;
+pub mod memory_ctx;
 pub mod optimizer;
 pub mod prompt_tools;
 pub mod shell_session;
@@ -36,6 +37,7 @@ pub use context::{
 };
 pub use diagnostics::{check_file_diagnostics, DiagnosticItem};
 pub use loop_engine::{run_tool_loop, LoopConfig, LoopResult, NoopToolHook, ToolHook};
+pub use memory_ctx::{ImpactReport, MemoryContext, MemoryOutcome};
 pub use optimizer::{apply_validated_patch, run_optimization_cycle, OptimizationReport};
 pub use prompt_tools::{parse_prompted_tool_calls, prompted_tools_block, strip_tool_call_blocks};
 pub use shell_session::{ShellExecOutput, ShellSessionPool};
@@ -249,6 +251,6 @@ impl Harness {
             native_tools,
             ..Default::default()
         };
-        run_tool_loop(&self.rt, agent, &cx, req, cfg, &NoopToolHook, on_think, on_chunk).await
+        self.run_with_memory(prompt, agent, &cx, req, cfg, &NoopToolHook, on_think, on_chunk).await
     }
 }

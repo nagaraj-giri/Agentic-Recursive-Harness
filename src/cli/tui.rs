@@ -20,7 +20,7 @@ use crate::provider_wizard::{self as pw, Action as WizAction, AuthMethod, ConnIn
 use crate::theme::{self, ThemePalette, ThemePrefs};
 use arh::arh_harness::{
     detect_open_world_probes, estimate_tokens, prune_working_messages, run_optimization_cycle,
-    run_tool_loop, Harness, HarnessMode, LoopConfig, TaskGraph, TaskItem, TaskStatus, ToolHook,
+    Harness, HarnessMode, LoopConfig, TaskGraph, TaskItem, TaskStatus, ToolHook,
     WorkspaceSnapshot, WorktreeHandle, WorktreeManager,
 };
 use crossterm::{
@@ -1554,7 +1554,8 @@ impl TuiApp {
             tab.streaming_buf.clear();
         }
 
-        let rt = self.harness.rt.clone();
+        let harness = self.harness.clone();
+        let mem_prompt = prompt.clone();
         let tx = self.tx.clone();
         let tx_think = self.tx.clone();
         let tx_chunk = self.tx.clone();
@@ -1599,7 +1600,7 @@ impl TuiApp {
                 let _ = tx_chunk.send(UiEvent::Chunk { tab_id, chunk });
             };
 
-            match run_tool_loop(&rt, &agent, &cx, req, cfg, &hook, &on_think, &on_chunk).await {
+            match harness.run_with_memory(&mem_prompt, &agent, &cx, req, cfg, &hook, &on_think, &on_chunk).await {
                 Ok(res) => {
                     let _ = tx.send(UiEvent::TurnDone {
                         tab_id,

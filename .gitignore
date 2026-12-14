@@ -6,3 +6,6 @@
 .env
 .DS_Store
 Thumbs.db
+
+# per-workspace ARH state (task boards, sessions)
+.arh/

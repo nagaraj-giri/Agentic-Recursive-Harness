@@ -14,6 +14,8 @@
 //! offline the engine falls back to deterministic feature hashing, compares mixed vectors lexically,
 //! and `reembed_stale` upgrades them once the neural model is back.
 
+mod links;
+pub use links::{extract_entities, jaccard, LinkProposal, ProposalKind};
 mod mem;
 #[cfg(feature = "sqlite")]
 mod sqlite;
@@ -148,6 +150,27 @@ pub struct AddOpts {
     pub status: Option<MemStatus>,
     pub scope_type: Option<ScopeType>,
     pub scope_id: Option<String>,
+}
+
+const QUERY_STOPWORDS: &[&str] = &[
+    "a", "an", "the", "and", "or", "but", "if", "then", "so", "of", "in", "on", "at", "to", "for",
+    "from", "by", "with", "about", "as", "into", "is", "are", "was", "were", "be", "been", "it",
+    "its", "this", "that", "these", "those", "there", "here", "i", "me", "my", "we", "our", "you",
+    "your", "he", "she", "they", "them", "do", "does", "did", "can", "could", "should", "would",
+    "will", "please", "just", "some", "any", "all", "what", "which", "who", "how", "why", "when",
+    "where", "not", "no", "yes", "up", "out", "over", "now", "new", "make", "get", "let", "lets",
+];
+
+/// Content words of a query for the keyword index (lower-cased, stopwords and 1-char tokens
+/// dropped). Falls back to the raw query when nothing is left, e.g. a query of only stopwords.
+pub fn keyword_query(query: &str) -> String {
+    let words: Vec<String> = query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .filter(|w| w.chars().count() >= 2 && !QUERY_STOPWORDS.contains(w))
+        .map(String::from)
+        .collect();
+    if words.is_empty() { query.to_string() } else { words.join(" ") }
 }
 
 pub fn now_ms() -> i64 {
@@ -542,7 +565,9 @@ impl MemoryEngine {
     pub async fn search(&self, ns: &str, query: &str, limit: usize, include_history: bool) -> Result<Vec<SearchHit>> {
         let qemb = self.embed_query(query).await;
         let now = now_ms();
-        let fts_scores = self.graph.fts_ranks(query);
+        // Keyword pass on content words only: "the"/"in"/"with" would otherwise make every record
+        // a top keyword hit, and recall would attach unrelated memories to every task.
+        let fts_scores = self.graph.fts_ranks(&keyword_query(query));
         let nodes = self.graph.live_nodes(ns, include_history);
 
         let mut scored: Vec<(Node, f64, f64)> = nodes.into_iter().map(|(n, emb)| {

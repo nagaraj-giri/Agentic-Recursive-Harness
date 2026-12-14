@@ -252,7 +252,10 @@ Tips: say what "done" means (`...and the tests pass`), name files when you know 
 | `arh eval run <suite.json>` · `arh eval capture <job>` | Run an eval suite, or turn a past job into an eval case |
 | `arh replay export <job>` · `arh replay eval` | Freeze a past job as a replay world; evaluate policies offline |
 | `arh bench [--suite real --file tasks.jsonl] [--out report.json]` | `real`: run coding tasks in isolated temp workspaces and check each with its `verify_cmd`. Default: synthetic smoke test |
-| `arh memory [add\|search\|profile]` | Local knowledge graph |
+| `arh memory [add\|search\|profile\|list\|show\|confirm\|dispute\|correct]` | Local knowledge graph. Relevant memories are attached to each task message automatically |
+| `arh memory links [--accept 1,2\|all] [--reject N]` | Review proposed duplicate merges and same-entity links; nothing changes until you accept |
+| `arh memory impact [--json]` | Success rate of task runs with vs without recalled memory |
+| `arh learn [add\|list\|confirm\|reject\|signal\|promote]` | Learned lessons: weighted signals, confidence lifecycle, promotion to memory |
 | `arh tasks [list\|next\|add\|done <id>\|reset]` | Workspace task list in `.arh/tasks.json` |
 | `arh approvals` | List, approve or deny pending policy-gated actions |
 | `arh serve` · `arh attach <url>` | Headless HTTP + SSE server, and a terminal client for it |
@@ -325,6 +328,9 @@ Skills are short, versioned Markdown rule sets injected into the prompt when a t
 | `ARH_MAX_TURNS=<n>` | Runaway guard (default 150 frontier / 60 other). |
 | `ARH_LOCAL_REASONING=low\|medium\|high` | Let local thinking models think on task turns (default off). |
 | `ARH_LOCAL_CONTEXT=<tokens>` (or `OLLAMA_CONTEXT_LENGTH`) | Local context window (default 8192). ARH budgets for it and requests it from Ollama. |
+| `ARH_MEMORY_RECALL=off` | Stop attaching recalled memories to task messages (default on; chit-chat never gets them). |
+| `ARH_MEMORY_BUDGET=<tokens>` | Token budget for recalled memories per message (default 400). |
+| `ARH_MEMORY_HOLDOUT=0.1` | Withhold relevant memories on ~10% of task runs, a fair control group for `arh memory impact` (default 0, max 0.5). |
 | `ARH_HOME` | Data directory (SQLite state, memory graph, skills, prefs, replay worlds). |
 | `ARH_GIT` | Path to `git` if it is not on `PATH`. |
 

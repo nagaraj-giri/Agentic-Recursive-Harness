@@ -22,7 +22,7 @@ mod theme;
 mod tui;
 
 use arh::arh_harness::{
-    detect_open_world_probes, run_optimization_cycle, run_tool_loop, Harness, HarnessMode,
+    detect_open_world_probes, run_optimization_cycle, Harness, HarnessMode,
     LoopConfig, NoopToolHook, TaskGraph, TaskItem, TaskStatus,
 };
 use clap::{Parser, Subcommand, ValueEnum};
@@ -353,6 +353,51 @@ enum MemCmd {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    /// Review proposed duplicate merges and entity links (nothing changes until you accept)
+    Links {
+        #[arg(long, default_value = "local")]
+        ns: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Accept proposals by number (e.g. --accept 1,3) or `all`
+        #[arg(long)]
+        accept: Option<String>,
+        /// Reject proposals by number; rejected ones are not proposed again
+        #[arg(long)]
+        reject: Option<String>,
+    },
+    /// Does memory help? Success rate of task runs with vs without recalled memory
+    Impact {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Parse `1,3` / `all` into 0-based indices below `n`.
+fn pick_indices(spec: &str, n: usize) -> Vec<usize> {
+    if spec.trim().eq_ignore_ascii_case("all") {
+        return (0..n).collect();
+    }
+    let mut v: Vec<usize> = spec
+        .split(',')
+        .filter_map(|s| s.trim().parse::<usize>().ok())
+        .filter(|i| *i >= 1 && *i <= n)
+        .map(|i| i - 1)
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+fn rejected_links_path(h: &Harness) -> PathBuf {
+    h.data_dir.join("memory_rejected_links.json")
+}
+
+fn load_rejected_links(h: &Harness) -> std::collections::BTreeSet<String> {
+    std::fs::read_to_string(rejected_links_path(h))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
 }
 
 fn default_data_dir() -> PathBuf {
@@ -532,8 +577,8 @@ async fn run_repl(cli: &Cli, h: &Harness, workdir: PathBuf) {
             ..Default::default()
         };
 
-        match run_tool_loop(
-            &h.rt,
+        match h.run_with_memory(
+            input,
             &agent,
             &cx,
             req,
@@ -1149,6 +1194,80 @@ async fn main() {
                     Err(e) => {
                         eprintln!("arh memory list: {e}");
                         std::process::exit(1);
+                    }
+                }
+            }
+            MemCmd::Links { ns, limit, accept, reject } => {
+                let mut rejected = load_rejected_links(&h);
+                let props: Vec<_> = match h.mem.propose_links(ns, limit.saturating_mul(4)) {
+                    Ok(p) => p.into_iter().filter(|p| !rejected.contains(&p.key())).take(*limit).collect(),
+                    Err(e) => {
+                        eprintln!("arh memory links: {e}");
+                        std::process::exit(1);
+                    }
+                };
+                if accept.is_none() && reject.is_none() {
+                    if props.is_empty() {
+                        println!("No link proposals. Memory looks consistent.");
+                    }
+                    for (i, p) in props.iter().enumerate() {
+                        let kind = match p.kind {
+                            arh::arh_memory::ProposalKind::Duplicate => "duplicate",
+                            arh::arh_memory::ProposalKind::Related => "related",
+                        };
+                        println!("{:>2}. {kind} ({})", i + 1, p.reason);
+                        if p.kind == arh::arh_memory::ProposalKind::Duplicate {
+                            println!("    keep: {} {}\n    drop: {} {}", p.a, p.a_text, p.b, p.b_text);
+                        } else {
+                            println!("    {} {}\n    {} {}", p.a, p.a_text, p.b, p.b_text);
+                        }
+                    }
+                    if !props.is_empty() {
+                        println!("\nApply with `arh memory links --accept 1,2` (or `all`); skip with `--reject N`.");
+                    }
+                } else {
+                    let acc = accept.as_deref().map(|s| pick_indices(s, props.len())).unwrap_or_default();
+                    let rej = reject.as_deref().map(|s| pick_indices(s, props.len())).unwrap_or_default();
+                    for i in &acc {
+                        if rej.contains(i) {
+                            continue;
+                        }
+                        let p = &props[*i];
+                        match h.mem.apply_link(p) {
+                            Ok(()) => println!("accepted {}: {}", i + 1, p.reason),
+                            Err(e) => eprintln!("arh memory links: {e}"),
+                        }
+                    }
+                    for i in &rej {
+                        rejected.insert(props[*i].key());
+                        println!("rejected {}: {}", i + 1, props[*i].reason);
+                    }
+                    if !rej.is_empty() {
+                        if let Ok(body) = serde_json::to_string_pretty(&rejected) {
+                            let _ = std::fs::write(rejected_links_path(&h), body);
+                        }
+                    }
+                }
+            }
+            MemCmd::Impact { json } => {
+                let r = h.memory_impact();
+                if *json {
+                    println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+                } else {
+                    let row = |name: &str, a: &arh::arh_harness::memory_ctx::ArmStats| {
+                        let rate = a.success_rate().map(|r| format!("{:.0}%", r * 100.0)).unwrap_or_else(|| "-".into());
+                        println!("{name:<22} {:>5} {:>8} {:>10.1} {:>10.0}", a.runs, rate, a.avg_turns, a.avg_elapsed_ms);
+                    };
+                    println!("{:<22} {:>5} {:>8} {:>10} {:>10}", "group", "runs", "success", "avg turns", "avg ms");
+                    row("with memory", &r.with_memory);
+                    row("held out (control)", &r.held_out);
+                    row("nothing relevant", &r.no_memory);
+                    println!("\n{}", r.verdict);
+                    if !r.top_memories.is_empty() {
+                        println!("\nMost-used memories:");
+                        for m in &r.top_memories {
+                            println!("  {}/{} ok  {}  {}", m.successes, m.uses, m.id, m.text);
+                        }
                     }
                 }
             }
