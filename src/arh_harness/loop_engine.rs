@@ -112,6 +112,9 @@ pub struct LoopResult {
     pub approvals_pending: Vec<String>,
     /// The run stopped at the turn guard while the model still wanted to act (not a real finish).
     pub hit_turn_limit: bool,
+    /// Commands that executed successfully — evidence for "executed", not proof of "verified"
+    /// (spec v2 §6.3). Persisted into the session checkpoint before context pruning.
+    pub evidence: Vec<String>,
 }
 
 /// Local runtimes run on the user's own hardware (often CPU): a long prompt alone can take minutes.
@@ -217,6 +220,7 @@ pub async fn run_tool_loop(
     let mut usage = Usage::default();
     let mut last_model = String::new();
     let mut tool_summaries: Vec<String> = vec![];
+    let mut evidence: Vec<String> = vec![];
     let mut approvals_pending: Vec<String> = vec![];
     let mut final_text = String::new();
     let mut turns_used = 0usize;
@@ -346,6 +350,9 @@ pub async fn run_tool_loop(
             let out_str = if tc.name == "context.prune" {
                 let keep_recent = args["keep_recent"].as_u64().unwrap_or(4) as usize;
                 let summary = args["summary"].as_str();
+                // Durable checkpoint before shedding context (spec v2 §6.4).
+                let objective = req.messages.iter().find(|m| m.role == Role::User).map(|m| m.content.clone());
+                super::tasks::checkpoint(cx, objective.as_deref(), &evidence, summary);
                 let rep = prune_working_messages(
                     &mut req.messages,
                     keep_recent,
@@ -366,6 +373,14 @@ pub async fn run_tool_loop(
                         hook.on_tool_done(&tc.name, &args, &r);
                         if r.ok && !r.summary.is_empty() {
                             tool_summaries.push(format!("- `{}`: {}", tc.name, r.summary));
+                        }
+                        if r.ok && tc.name == "shell.exec" {
+                            if let Some(cmd) = args["command"].as_str() {
+                                evidence.push(cmd.chars().take(200).collect());
+                                if evidence.len() > 20 {
+                                    evidence.remove(0);
+                                }
+                            }
                         }
                         if !r.ok {
                             let sig = format!("{}:{}", tc.name, args);
@@ -525,6 +540,7 @@ pub async fn run_tool_loop(
         elapsed_ms,
         approvals_pending,
         hit_turn_limit,
+        evidence,
     })
 }
 

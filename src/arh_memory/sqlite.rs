@@ -29,6 +29,18 @@ impl SqlGraph {
         let has_col = conn.prepare("SELECT emb_model FROM node LIMIT 0").is_ok();
         if !has_col { conn.execute_batch("ALTER TABLE node ADD COLUMN emb_model TEXT;").map_err(err)?; }
         conn.execute_batch(&format!("UPDATE node SET emb_model='{}' WHERE emb_model IS NULL AND length(emb)={};", super::HASH_ID, super::DIM * 4)).map_err(err)?;
+        // v3 (spec v2 §3): provenance, evidence, lifecycle status, explicit scope — additive columns.
+        if conn.prepare("SELECT status FROM node LIMIT 0").is_err() {
+            conn.execute_batch(
+                "ALTER TABLE node ADD COLUMN source TEXT;
+                 ALTER TABLE node ADD COLUMN evidence_count INTEGER DEFAULT 1;
+                 ALTER TABLE node ADD COLUMN status TEXT DEFAULT 'inferred';
+                 ALTER TABLE node ADD COLUMN scope_type TEXT DEFAULT 'project';
+                 ALTER TABLE node ADD COLUMN scope_id TEXT;
+                 UPDATE node SET status='superseded' WHERE is_latest=0;
+                 CREATE INDEX IF NOT EXISTS idx_node_scope ON node(ns, scope_type, status);",
+            ).map_err(err)?;
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
     fn c(&self) -> std::sync::MutexGuard<'_, Connection> { self.conn.lock().unwrap_or_else(|x| x.into_inner()) }
@@ -40,18 +52,24 @@ fn row_to_node(r: &rusqlite::Row) -> rusqlite::Result<Node> {
         importance: r.get(4)?, confidence: r.get(5)?, significance: r.get(6)?,
         created_at: r.get(7)?, updated_at: r.get(8)?, expires_at: r.get(9)?,
         is_latest: r.get::<_, i64>(10)? == 1, access_count: r.get(11)?,
+        source: r.get(12)?,
+        evidence_count: r.get::<_, Option<i64>>(13)?.unwrap_or(1),
+        status: super::MemStatus::parse(&r.get::<_, Option<String>>(14)?.unwrap_or_default()),
+        scope_type: super::ScopeType::parse(&r.get::<_, Option<String>>(15)?.unwrap_or_default()),
+        scope_id: r.get(16)?,
     })
 }
 
-const NODE_COLS: &str = "id,ns,kind,text,importance,confidence,significance,created_at,updated_at,expires_at,is_latest,access_count";
+const NODE_COLS: &str = "id,ns,kind,text,importance,confidence,significance,created_at,updated_at,expires_at,is_latest,access_count,source,evidence_count,status,scope_type,scope_id";
 
 impl Graph for SqlGraph {
     fn add_node(&self, n: &Node, emb: &Embedding) -> Result<()> {
         let conn = self.c();
         conn.execute(
-            "INSERT INTO node (id,ns,kind,text,importance,confidence,significance,created_at,updated_at,expires_at,is_latest,access_count,emb,emb_model)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,1,0,?10,?11)",
-            params![n.id, n.ns, n.kind.as_str(), n.text, n.importance, n.confidence, n.significance, n.created_at, n.expires_at, to_blob(&emb.v), emb.model],
+            "INSERT INTO node (id,ns,kind,text,importance,confidence,significance,created_at,updated_at,expires_at,is_latest,access_count,emb,emb_model,source,evidence_count,status,scope_type,scope_id)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,1,0,?10,?11,?12,?13,?14,?15,?16)",
+            params![n.id, n.ns, n.kind.as_str(), n.text, n.importance, n.confidence, n.significance, n.created_at, n.expires_at, to_blob(&emb.v), emb.model,
+                n.source, n.evidence_count, n.status.as_str(), n.scope_type.as_str(), n.scope_id],
         ).map_err(err)?;
         conn.execute("INSERT INTO node_fts (id, text) VALUES (?1, ?2)", params![n.id, n.text]).map_err(err)?;
         Ok(())
@@ -60,7 +78,27 @@ impl Graph for SqlGraph {
         self.c().query_row(&format!("SELECT {NODE_COLS} FROM node WHERE id=?1"), params![id], row_to_node).ok()
     }
     fn set_not_latest(&self, id: &str) {
-        let _ = self.c().execute("UPDATE node SET is_latest=0, updated_at=?2 WHERE id=?1", params![id, super::now_ms()]);
+        let _ = self.c().execute("UPDATE node SET is_latest=0, status='superseded', updated_at=?2 WHERE id=?1", params![id, super::now_ms()]);
+    }
+    fn set_status(&self, id: &str, status: super::MemStatus) {
+        let _ = self.c().execute("UPDATE node SET status=?2, updated_at=?3 WHERE id=?1", params![id, status.as_str(), super::now_ms()]);
+    }
+    fn set_confidence(&self, id: &str, confidence: f64) {
+        let _ = self.c().execute("UPDATE node SET confidence=?2, updated_at=?3 WHERE id=?1", params![id, confidence.clamp(0.0, 1.0), super::now_ms()]);
+    }
+    fn bump_evidence(&self, id: &str) {
+        let _ = self.c().execute("UPDATE node SET evidence_count=evidence_count+1, updated_at=?2 WHERE id=?1", params![id, super::now_ms()]);
+    }
+    fn list_filtered(&self, ns: &str, kind: Option<Kind>, status: Option<super::MemStatus>, scope: Option<super::ScopeType>, limit: usize) -> Vec<Node> {
+        let conn = self.c();
+        let now = super::now_ms();
+        let kind_filter = kind.map(|k| format!(" AND kind='{}'", k.as_str())).unwrap_or_default();
+        let status_filter = status.map(|s| format!(" AND status='{}'", s.as_str())).unwrap_or_default();
+        let scope_filter = scope.map(|s| format!(" AND scope_type='{}'", s.as_str())).unwrap_or_default();
+        let sql = format!("SELECT {NODE_COLS} FROM node WHERE ns=?1{kind_filter}{status_filter}{scope_filter} AND is_latest=1 AND (expires_at IS NULL OR expires_at>{now}) ORDER BY updated_at DESC LIMIT ?2");
+        let Ok(mut st) = conn.prepare(&sql) else { return vec![] };
+        let out = match st.query_map(params![ns, limit as i64], row_to_node) { Ok(rows) => rows.flatten().collect(), Err(_) => vec![] };
+        out
     }
     fn relate(&self, src: &str, dst: &str, kind: EdgeKind) {
         let _ = self.c().execute("INSERT OR IGNORE INTO edge (src,dst,kind,created_at) VALUES (?1,?2,?3,?4)", params![src, dst, kind.as_str(), super::now_ms()]);
@@ -77,9 +115,10 @@ impl Graph for SqlGraph {
         let Ok(mut stmt) = conn.prepare(&sql) else { return vec![] };
         let rows = stmt.query_map(params![ns], |r| {
             let n = row_to_node(r)?;
-            let emb: Vec<u8> = r.get(12)?;
-            let model: Option<String> = r.get(13)?;
-            Ok((n, Embedding { v: from_blob(&emb), model: model.unwrap_or_default() }))
+            // NULL emb (legacy/corrupt rows) must not drop the node from retrieval — FTS still matches.
+            let emb: Option<Vec<u8>> = r.get(17)?;
+            let model: Option<String> = r.get(18)?;
+            Ok((n, Embedding { v: emb.map(|b| from_blob(&b)).unwrap_or_default(), model: model.unwrap_or_default() }))
         });
         match rows { Ok(rows) => rows.flatten().collect(), Err(_) => vec![] }
     }

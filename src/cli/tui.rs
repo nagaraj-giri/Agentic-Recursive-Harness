@@ -87,6 +87,9 @@ pub const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/review", "Run an automated code review over current workspace diff"),
     ("/btw", "Ask a side question without polluting main session history"),
     ("/sessions", "Manage saved sessions: /sessions [save|resume|delete <tag>]"),
+    ("/home", "Open Home — recent conversations (Ctrl+Left)"),
+    ("/editor", "Edit the current prompt in $VISUAL/$EDITOR (notepad/vi fallback)"),
+    ("/refs", "List named references (attach with @alias; .arh/references.json)"),
     ("/chat", "Alias for /sessions (Qwen Code checkpointing)"),
     ("/export", "Export current conversation to Markdown (/export [path])"),
     ("/provider", "Connect a provider: pick it, then API key / subscription login / local (/provider [id])"),
@@ -228,6 +231,14 @@ enum UiEvent {
         tab_id: usize,
         msg: String,
     },
+    UndoSnapshotReady {
+        tab_id: usize,
+        snapshot: WorkspaceSnapshot,
+    },
+    SummaryReady {
+        tab_id: usize,
+        text: String,
+    },
     CustomSkinCreated {
         tab_id: usize,
         palette: ThemePalette,
@@ -331,6 +342,25 @@ struct UndoSnapshot {
     snapshot: Option<WorkspaceSnapshot>,
 }
 
+/// Cheap invalidation keys for the live-view render caches — re-parsing markdown every frame is too slow.
+#[derive(PartialEq)]
+struct FeedKey {
+    feed_len: usize,
+    sig: u64,
+    calm: bool,
+    width: u16,
+    theme: String,
+    anim: usize,
+}
+
+#[derive(PartialEq)]
+struct StreamKey {
+    bucket: usize,
+    len: usize,
+    width: u16,
+    theme: String,
+}
+
 struct SessionTab {
     id: usize,
     title: String,
@@ -350,6 +380,18 @@ struct SessionTab {
     streaming_buf: String,
     scroll_from_bottom: u16,
     last_assistant_text: String,
+    /// Stable auto-checkpoint tag for Home → Recent (unique per tab creation).
+    session_tag: String,
+    /// Prompt typed while busy — auto-sends when the turn finishes (opencode-style queue).
+    queued_prompt: Option<String>,
+    /// Background compaction: summary written ahead of time, applied at the threshold.
+    held_summary: Option<String>,
+    summary_pending: bool,
+    /// Agent-created or user-started board: dispatches get the work-the-board instruction.
+    board_active: bool,
+    graph_cache: Option<TaskGraph>,
+    feed_cache: Option<(FeedKey, Vec<Line<'static>>)>,
+    stream_cache: Option<(StreamKey, Vec<Line<'static>>)>,
 }
 
 impl SessionTab {
@@ -380,6 +422,14 @@ impl SessionTab {
             streaming_buf: String::new(),
             scroll_from_bottom: 0,
             last_assistant_text: String::new(),
+            session_tag: format!("s{}-{}", arh::osar_core::now_ms(), id),
+            queued_prompt: None,
+            held_summary: None,
+            summary_pending: false,
+            board_active: false,
+            graph_cache: None,
+            feed_cache: None,
+            stream_cache: None,
         }
     }
 }
@@ -697,6 +747,9 @@ struct TuiApp {
     tick: usize,
     toast: Option<(String, usize)>,
     composer_area: Rect,
+    composer_cap: usize,
+    composer_scroll: usize,
+    composer_input_lines: u16,
     hero_icons_row: Option<u16>,
     composer_dragging: bool,
     screen_sel: Option<ScreenSelection>,
@@ -710,6 +763,13 @@ struct TuiApp {
     skin_list: Vec<ThemePalette>,
     skin_cursor: usize,
     skin_before_modal: Option<ThemePalette>,
+    home_open: bool,
+    home_cursor: usize,
+    home_items: Vec<SavedSession>,
+    sessions_cache: Option<Vec<SavedSession>>,
+    last_closed: Option<SessionTab>,
+    recent_models: Vec<(String, String)>,
+    composer_line_starts: Vec<usize>,
     should_quit: bool,
     tx: mpsc::UnboundedSender<UiEvent>,
     rx: mpsc::UnboundedReceiver<UiEvent>,
@@ -778,6 +838,9 @@ impl TuiApp {
             tick: 0,
             toast: None,
             composer_area: Rect::default(),
+            composer_cap: 8,
+            composer_scroll: 0,
+            composer_input_lines: 1,
             hero_icons_row: None,
             composer_dragging: false,
             screen_sel: None,
@@ -790,6 +853,13 @@ impl TuiApp {
             skin_list: vec![],
             skin_cursor: 0,
             skin_before_modal: None,
+            home_open: false,
+            home_cursor: 0,
+            home_items: vec![],
+            sessions_cache: None,
+            last_closed: None,
+            recent_models: vec![],
+            composer_line_starts: vec![0],
             should_quit: false,
             tx,
             rx,
@@ -816,6 +886,63 @@ impl TuiApp {
 
     fn tab_by_id_mut(&mut self, id: usize) -> Option<&mut SessionTab> {
         self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    fn tab_session(&self) -> String {
+        format!("tab-{}", self.tab().id)
+    }
+
+    /// Global char index under a wrapped-composer screen position.
+    fn composer_char_index(&self, col: u16, row: u16) -> usize {
+        let line = row.saturating_sub(self.composer_area.y + 1) as usize + self.composer_scroll;
+        let c = col.saturating_sub(self.composer_area.x + 4) as usize;
+        self.composer_line_starts.get(line).copied().unwrap_or(line * self.composer_cap) + c
+    }
+
+    /// Cached per-session task graph; invalidated on background events and Enter commands.
+    fn tab_graph(&mut self) -> TaskGraph {
+        let sess = self.tab_session();
+        let tab = self.tab_mut();
+        if tab.graph_cache.is_none() {
+            tab.graph_cache = Some(TaskGraph::load_for(&tab.workdir, Some(&sess)));
+        }
+        tab.graph_cache.clone().unwrap()
+    }
+
+    fn save_tab_graph(&mut self, g: &TaskGraph) {
+        let sess = self.tab_session();
+        let _ = g.save_for(&self.tab().workdir, Some(&sess));
+        self.tab_mut().graph_cache = Some(g.clone());
+    }
+
+    /// Saved sessions are read from disk only when invalidated (turn end, commands, Home open).
+    fn sessions_cached(&mut self) -> Vec<SavedSession> {
+        if self.sessions_cache.is_none() {
+            self.sessions_cache = Some(self.list_saved_sessions());
+        }
+        self.sessions_cache.clone().unwrap()
+    }
+
+    fn open_home(&mut self) {
+        self.home_items = self.list_saved_sessions();
+        self.sessions_cache = Some(self.home_items.clone());
+        self.home_cursor = 0;
+        self.home_open = true;
+    }
+
+    fn resume_session_new_tab(&mut self, snap: SavedSession) {
+        self.new_tab(Some(snap.tag.clone()));
+        {
+            let tab = self.tab_mut();
+            tab.provider = snap.provider;
+            tab.model = snap.model;
+            tab.history = snap.history;
+            tab.feed = snap.feed;
+            tab.meter.ctx_tokens = estimate_tokens(&tab.history);
+        }
+        self.view = WorkspaceView::Live;
+        let n = self.tab().history.len();
+        self.push_system(format!("Resumed session `{}` ({n} messages) in a new tab.", snap.tag));
     }
 
     fn current_agent(&self) -> (Agent, bool) {
@@ -868,6 +995,13 @@ impl TuiApp {
         if plan_mode {
             sys.push_str("\n\n[PLAN MODE ACTIVE]: You are in read-only planning mode. Inspect the workspace and output a concrete, step-by-step plan without mutating files or running write/external commands.");
         }
+        let refs = load_references(&self.workdir);
+        if !refs.is_empty() {
+            sys.push_str("\n\nNamed references (the user can attach them with @alias; inspect paths with your tools):");
+            for (a, p, d) in &refs {
+                sys.push_str(&format!("\n- @{a} → {p}{}", if d.is_empty() { String::new() } else { format!(" — {d}") }));
+            }
+        }
         let tab = self.tab_mut();
         if let Some(first) = tab.history.first_mut() {
             *first = Message::system(sys);
@@ -907,17 +1041,27 @@ impl TuiApp {
 
     fn save_undo_point(&mut self) {
         let wd = self.tab().workdir.clone();
-        let snap = WorkspaceSnapshot::capture(&wd).ok();
-        let tab = self.tab_mut();
-        tab.undo_stack.push(UndoSnapshot {
-            history: tab.history.clone(),
-            feed: tab.feed.clone(),
-            snapshot: snap,
-        });
-        if tab.undo_stack.len() > 20 {
-            tab.undo_stack.remove(0);
+        let tab_id = self.tab().id;
+        let tx = self.tx.clone();
+        {
+            let tab = self.tab_mut();
+            tab.undo_stack.push(UndoSnapshot {
+                history: tab.history.clone(),
+                feed: tab.feed.clone(),
+                snapshot: None,
+            });
+            if tab.undo_stack.len() > 20 {
+                tab.undo_stack.remove(0);
+            }
+            tab.redo_stack.clear();
         }
-        tab.redo_stack.clear();
+        // Workspace capture (git shadow index / file copy) is slow on big repos — never block
+        // the UI thread on it; attach the snapshot to the undo point when it lands.
+        tokio::spawn(async move {
+            if let Ok(Ok(snap)) = tokio::task::spawn_blocking(move || WorkspaceSnapshot::capture(&wd)).await {
+                let _ = tx.send(UiEvent::UndoSnapshotReady { tab_id, snapshot: snap });
+            }
+        });
     }
 
     fn new_tab(&mut self, custom_title: Option<String>) {
@@ -955,10 +1099,73 @@ impl TuiApp {
             self.push_system("Cannot close the last remaining session tab.");
             return;
         }
-        self.tabs.remove(self.active_tab);
+        let closed = self.tabs.remove(self.active_tab);
+        self.last_closed = Some(closed);
         if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len() - 1;
         }
+    }
+
+    fn reopen_closed_tab(&mut self) {
+        if let Some(tab) = self.last_closed.take() {
+            self.tabs.push(tab);
+            self.active_tab = self.tabs.len() - 1;
+            self.push_system("Reopened the last closed session tab (Ctrl+Shift+T).");
+        } else {
+            self.push_system("No recently closed tab.");
+        }
+    }
+
+    /// F2 cycles recently used models (opencode-style).
+    fn cycle_recent_model(&mut self) {
+        if self.recent_models.is_empty() {
+            self.push_system("No recent models yet — pick one with /models (Ctrl+P).");
+            return;
+        }
+        let cur = (self.tab().provider.clone(), self.tab().model.clone());
+        let start = self.recent_models.iter().position(|m| *m == cur).map(|i| i + 1).unwrap_or(0);
+        for k in 0..self.recent_models.len() {
+            let idx = (start + k) % self.recent_models.len();
+            let (p, m) = self.recent_models[idx].clone();
+            if (p.clone(), m.clone()) != cur && self.harness.rt.llm.has(&p) {
+                {
+                    let tab = self.tab_mut();
+                    tab.provider = p.clone();
+                    tab.model = m.clone();
+                }
+                self.persist_selection(&p, &m);
+                self.push_system(format!("Model: {p} / {m} (F2 cycles recent)"));
+                return;
+            }
+        }
+        self.push_system("Only one recent model available.");
+    }
+
+    /// Edit the current prompt in $VISUAL/$EDITOR (notepad/vi fallback), opencode-style.
+    fn open_external_editor(&mut self) {
+        let editor = std::env::var("VISUAL")
+            .or_else(|_| std::env::var("EDITOR"))
+            .unwrap_or_else(|_| if cfg!(windows) { "notepad".into() } else { "vi".into() });
+        let path = std::env::temp_dir().join(format!("arh-prompt-{}.md", arh::osar_core::now_ms()));
+        if std::fs::write(&path, &self.editor.text).is_err() {
+            self.push_system("Could not write the temp prompt file.");
+            return;
+        }
+        let _ = disable_raw_mode();
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture);
+        let status = Command::new(&editor).arg(&path).status();
+        let _ = execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture);
+        let _ = enable_raw_mode();
+        match status {
+            Ok(s) if s.success() => {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    self.editor.set_text(text.trim_end().to_string());
+                    self.push_system("Prompt loaded from editor — press Enter to send.");
+                }
+            }
+            _ => self.push_system(format!("Editor `{editor}` failed to launch.")),
+        }
+        let _ = std::fs::remove_file(&path);
     }
 
     fn next_tab(&mut self) {
@@ -967,12 +1174,18 @@ impl TuiApp {
         }
     }
 
-    fn persist_selection(&self, provider: &str, model: &str) {
+    fn persist_selection(&mut self, provider: &str, model: &str) {
         if !provider.is_empty() {
             let _ = self.harness.rt.store.set_setting("selected_provider", provider);
             let _ = self.harness.rt.store.set_setting("default_provider", provider);
         }
         let _ = self.harness.rt.store.set_setting("selected_model", model);
+        if !model.is_empty() {
+            let entry = (provider.to_string(), model.to_string());
+            self.recent_models.retain(|m| *m != entry);
+            self.recent_models.insert(0, entry);
+            self.recent_models.truncate(8);
+        }
     }
 
     // ------------------------------------------------------------------ /provider + /models
@@ -1251,13 +1464,18 @@ impl TuiApp {
         }
     }
 
-    fn dispatch_prompt(&mut self, prompt: String, detached: bool) {
+    fn dispatch_prompt(&mut self, mut prompt: String, detached: bool) {
         if self.tab().provider.trim().is_empty() {
             self.open_models_wizard(None, "");
             self.set_toast("Pick a model first (/models), or connect one with /provider");
             return;
         }
         self.view = WorkspaceView::Live;
+        if self.tab().board_active && !detached && !self.tab().plan_mode {
+            prompt.push_str(
+                "\n\n[SESSION TASK BOARD ACTIVE] Work this session's board end-to-end: loop `task.next` → execute → verify with local probes → `task.set_status` done, until no unblocked tasks remain. Then give a concise completion summary.",
+            );
+        }
         let tab_workdir = self.tab().workdir.clone();
         let expanded_prompt = expand_at_file_mentions(&tab_workdir, &prompt);
         if !detached {
@@ -1416,7 +1634,14 @@ impl TuiApp {
         }
 
         let text = self.editor.text.trim().to_string();
-        if text.is_empty() || self.tab().busy {
+        if text.is_empty() {
+            return;
+        }
+        if self.tab().busy {
+            // opencode-style queue: the prompt auto-sends when the running turn finishes.
+            self.tab_mut().queued_prompt = Some(text);
+            self.editor.clear();
+            self.set_toast("Queued — sends when the current turn finishes");
             return;
         }
         self.editor.clear();
@@ -1753,15 +1978,16 @@ impl TuiApp {
                 }
             }
             "/next" => {
-                let mut g = TaskGraph::load(&self.workdir);
+                let mut g = self.tab_graph();
                 let Some(next) = g.next_unblocked().cloned() else {
                     self.push_system(
-                        "No pending unblocked tasks in `.arh/tasks.json`. Run `/prd <brief>` or `/tasks add <title>`.",
+                        "No pending unblocked tasks on this session's board. Run `/prd <brief>` or `/tasks add <title>`.",
                     );
                     return;
                 };
                 let _ = g.set_status(&next.id, TaskStatus::InProgress);
-                let _ = g.save(&self.workdir);
+                self.save_tab_graph(&g);
+                self.tab_mut().board_active = true;
                 let criteria = if next.acceptance_criteria.is_empty() {
                     String::new()
                 } else {
@@ -1901,7 +2127,8 @@ impl TuiApp {
                 }
             }
             "/compact" | "/compress" | "/summarize" => {
-                let note = if arg.is_empty() { None } else { Some(arg) };
+                let held = self.tab_mut().held_summary.take();
+                let note = if arg.is_empty() { held.as_deref() } else { Some(arg) };
                 let rep = {
                     let tab = self.tab_mut();
                     let r = prune_working_messages(&mut tab.history, 4, 400, note);
@@ -1998,8 +2225,14 @@ impl TuiApp {
                         .snapshot
                         .as_ref()
                         .and_then(|s| s.restore(&wd).ok());
+                    let reverted_prompt;
                     {
                         let tab = self.tab_mut();
+                        // The undone prompt returns to the composer for editing (opencode-style).
+                        reverted_prompt = tab.feed.iter().rev().find_map(|e| match e {
+                            FeedEntry::User(u) => Some(u.clone()),
+                            _ => None,
+                        });
                         tab.redo_stack.push(UndoSnapshot {
                             history: tab.history.clone(),
                             feed: tab.feed.clone(),
@@ -2009,9 +2242,20 @@ impl TuiApp {
                         tab.feed = snap.feed;
                         tab.meter.ctx_tokens = estimate_tokens(&tab.history);
                     }
+                    if let Some(p) = reverted_prompt {
+                        self.editor.set_text(p);
+                    }
+                    // An undo is an implicit failure signal for active lessons (spec v2 §4.2).
+                    {
+                        let mut ls = arh::arh_harness::lessons::LessonStore::open(self.harness.data_dir.join("lessons.json"));
+                        let ids: Vec<String> = ls.active().iter().map(|l| l.id.clone()).collect();
+                        for id in ids {
+                            ls.signal(&id, arh::arh_harness::lessons::Signal::ImplicitFailure);
+                        }
+                    }
                     let msg = match restored_files {
-                        Some(n) => format!("Rewound turn + restored {n} workspace file(s) (use `/redo` to restore)."),
-                        None => "Rewound to previous turn checkpoint (use `/redo` to restore).".into(),
+                        Some(n) => format!("Rewound turn + restored {n} workspace file(s). Your prompt is back in the composer — edit and resend, or `/redo` to restore."),
+                        None => "Rewound to previous turn checkpoint. Your prompt is back in the composer — edit and resend, or `/redo` to restore.".into(),
                     };
                     self.push_system(msg);
                 } else {
@@ -2089,6 +2333,17 @@ impl TuiApp {
                     self.push_system("Usage: /btw <quick side question> (answered without polluting session history)");
                 } else {
                     self.dispatch_prompt(arg.to_string(), true);
+                }
+            }
+            "/home" => self.open_home(),
+            "/editor" => self.open_external_editor(),
+            "/refs" => {
+                let refs = load_references(&self.workdir);
+                if refs.is_empty() {
+                    self.push_system("No named references. Add .arh/references.json: {\"docs\": {\"path\": \"../docs\", \"description\": \"product docs\"}}");
+                } else {
+                    let list: Vec<String> = refs.iter().map(|(a, p, d)| format!("@{a} → {p}{}", if d.is_empty() { String::new() } else { format!(" — {d}") })).collect();
+                    self.push_system(format!("Named references (attach with @alias):\n{}", list.join("\n")));
                 }
             }
             "/sessions" | "/chat" | "/resume" => {
@@ -2359,7 +2614,7 @@ impl TuiApp {
                     let tx = self.tx.clone();
                     tokio::spawn(async move {
                         match mem
-                            .add("local", arh::arh_memory::Kind::Fact, &text, arh::arh_memory::AddOpts::default())
+                            .add("local", arh::arh_memory::Kind::Fact, &text, arh::arh_memory::AddOpts { source: Some("user:explicit".into()), ..Default::default() })
                             .await
                         {
                             Ok(n) => {
@@ -2433,12 +2688,12 @@ impl TuiApp {
         let sub = parts.next().unwrap_or("").to_lowercase();
         let rest = parts.next().unwrap_or("").trim();
 
-        let mut g = TaskGraph::load(&self.workdir);
+        let mut g = self.tab_graph();
         match sub.as_str() {
             "" | "list" => {
                 if g.tasks.is_empty() {
                     self.push_system(
-                        "No tasks in `.arh/tasks.json`. Create with `/tasks add <title>` or `/prd <file|brief>`.",
+                        "No tasks on this session's board. Create with `/tasks add <title>` or `/prd <file|brief>`.",
                     );
                 } else {
                     let (done, total) = g.progress();
@@ -2482,7 +2737,8 @@ impl TuiApp {
                 };
                 match g.add_task(item) {
                     Ok(added) => {
-                        let _ = g.save(&self.workdir);
+                        self.save_tab_graph(&g);
+                        self.tab_mut().board_active = true;
                         self.push_system(format!("Added task {} — {}", added.id, added.title));
                     }
                     Err(e) => self.push_system(format!("Failed to add task: {e}")),
@@ -2503,7 +2759,7 @@ impl TuiApp {
                     Ok(t) => {
                         let id = t.id.clone();
                         let title = t.title.clone();
-                        let _ = g.save(&self.workdir);
+                        self.save_tab_graph(&g);
                         self.push_system(format!("Updated {id} ({title}) -> {}", st.as_str()));
                     }
                     Err(e) => self.push_system(format!("Task update failed: {e}")),
@@ -2511,8 +2767,9 @@ impl TuiApp {
             }
             "reset" => {
                 g.tasks.clear();
-                let _ = g.save(&self.workdir);
-                self.push_system("Cleared all tasks in `.arh/tasks.json`.");
+                self.save_tab_graph(&g);
+                self.tab_mut().board_active = false;
+                self.push_system("Cleared this session's task board.");
             }
             _ => self.push_system("Usage: /tasks [list|table|board|add <title>|done <id>|start <id>|block <id>|reset]"),
         }
@@ -2539,12 +2796,14 @@ impl TuiApp {
         let (agent, _) = self.current_agent();
         let tab_id = self.tab().id;
         let rt = self.harness.rt.clone();
-        let wd = self.workdir.clone();
+        let wd = self.tab().workdir.clone();
+        let sess = self.tab_session();
         let user = self.user.clone();
         let tx = self.tx.clone();
 
         self.tab_mut().busy = true;
-        self.tab_mut().status_phase = "Decomposing PRD into .arh/tasks.json…".into();
+        self.tab_mut().board_active = true;
+        self.tab_mut().status_phase = "Decomposing PRD into this session's task board…".into();
 
         tokio::spawn(async move {
             let prompt = format!(
@@ -2570,14 +2829,14 @@ impl TuiApp {
             match rt.llm.chat(&agent, req, &cx).await {
                 Ok(resp) => match extract_json_value(&resp.text) {
                     Some(v) => {
-                        let mut g = TaskGraph::load(&wd);
+                        let mut g = TaskGraph::load_for(&wd, Some(&sess));
                         match g.import_prd_json(&v) {
                             Ok(n) => {
-                                let _ = g.save(&wd);
+                                let _ = g.save_for(&wd, Some(&sess));
                                 let _ = tx.send(UiEvent::SystemNotice {
                                     tab_id,
                                     msg: format!(
-                                        "Decomposed PRD into {n} task(s) in `.arh/tasks.json`. Press Alt+2 (Table) or Alt+3 (Board) to inspect, or run `/next`."
+                                        "Decomposed PRD into {n} task(s) on this session's board. Press Alt+2 (Table) or Alt+3 (Board) to inspect, or run `/next`."
                                     ),
                                 });
                             }
@@ -2736,8 +2995,10 @@ impl TuiApp {
         });
     }
 
-    fn drain_events(&mut self) {
+    fn drain_events(&mut self) -> bool {
+        let mut any = false;
         while let Ok(ev) = self.rx.try_recv() {
+            any = true;
             match ev {
                 UiEvent::ThinkPhase { tab_id, phase } => {
                     if let Some(t) = self.tab_by_id_mut(tab_id) {
@@ -2773,7 +3034,15 @@ impl TuiApp {
                     name,
                     status,
                 } => {
+                    let board_created = name == "task.add" && status == "done";
+                    let board_touched = name.starts_with("task.");
                     if let Some(t) = self.tab_by_id_mut(tab_id) {
+                        if board_created {
+                            t.board_active = true;
+                        }
+                        if board_touched {
+                            t.graph_cache = None;
+                        }
                         for entry in t.feed.iter_mut().rev() {
                             if let FeedEntry::Tool {
                                 name: n,
@@ -2818,6 +3087,10 @@ impl TuiApp {
                     ctx_tokens,
                     detached,
                 } => {
+                    let sessions_dir = self.harness.data_dir.join("sessions");
+                    let rt = self.harness.rt.clone();
+                    let (agent, _) = self.current_agent();
+                    let tx2 = self.tx.clone();
                     if let Some(t) = self.tab_by_id_mut(tab_id) {
                         t.busy = false;
                         t.status_phase = "Ready".into();
@@ -2840,6 +3113,61 @@ impl TuiApp {
                             t.meter.cost_usd += c;
                         }
                         t.meter.last_ms = elapsed_ms;
+                        if !detached {
+                            // Auto-checkpoint so Home → Recent shows real history without manual saves.
+                            let snap = SavedSession {
+                                tag: t.session_tag.clone(),
+                                saved_at_ms: arh::osar_core::now_ms(),
+                                provider: t.provider.clone(),
+                                model: t.model.clone(),
+                                history: t.history.clone(),
+                                feed: t.feed.clone(),
+                            };
+                            tokio::spawn(async move {
+                                let _ = std::fs::create_dir_all(&sessions_dir);
+                                if let Ok(body) = serde_json::to_string(&snap) {
+                                    let _ = std::fs::write(sessions_dir.join(format!("{}.json", snap.tag)), body);
+                                }
+                            });
+                        }
+                    }
+                    // Background compaction (opencode-style): summary written ahead at 60% of the
+                    // 48K budget, applied automatically at 85% so the session never pauses for it.
+                    if let Some(t) = self.tab_by_id_mut(tab_id) {
+                        let ctx = t.meter.ctx_tokens;
+                        if ctx > 40_800 {
+                            let note = t.held_summary.take();
+                            let r = prune_working_messages(&mut t.history, 6, 400, note.as_deref());
+                            t.meter.ctx_tokens = r.tokens_after;
+                            t.meter.pruned_count += r.pruned_messages;
+                            t.feed.push(FeedEntry::System(format!(
+                                "Background compaction applied: {} -> {} est. tokens.", r.tokens_before, r.tokens_after
+                            )));
+                        } else if ctx > 28_800 && !t.summary_pending && t.held_summary.is_none() {
+                            t.summary_pending = true;
+                            let hist = t.history.clone();
+                            let rt = rt.clone();
+                            let agent = agent.clone();
+                            let tx2 = tx2.clone();
+                            tokio::spawn(async move {
+                                let mut msgs = vec![Message::system(
+                                    "Summarize this coding-session transcript for handoff. Cover: objective, decisions, completed work, blockers, and the exact next move. Under 300 words.",
+                                )];
+                                let take = hist.len().saturating_sub(6);
+                                for m in hist.iter().skip(1).take(take) {
+                                    msgs.push(m.clone());
+                                }
+                                let req = LlmRequest { messages: msgs, ..Default::default() };
+                                let cx = Ctx { principal: Principal::user("arh"), ..Default::default() };
+                                if let Ok(resp) = rt.llm.chat(&agent, req, &cx).await {
+                                    let _ = tx2.send(UiEvent::SummaryReady { tab_id, text: resp.text });
+                                }
+                            });
+                        }
+                    }
+                    self.sessions_cache = None;
+                    if let Some(t) = self.tab_by_id_mut(tab_id) {
+                        t.graph_cache = None;
                     }
                 }
                 UiEvent::Error { tab_id, err } => {
@@ -2855,6 +3183,24 @@ impl TuiApp {
                         t.busy = false;
                         t.status_phase = "Ready".into();
                         t.feed.push(FeedEntry::System(msg));
+                        t.graph_cache = None;
+                    }
+                }
+                UiEvent::UndoSnapshotReady { tab_id, snapshot } => {
+                    if let Some(t) = self.tab_by_id_mut(tab_id) {
+                        if let Some(last) = t.undo_stack.last_mut() {
+                            if last.snapshot.is_none() {
+                                last.snapshot = Some(snapshot);
+                            }
+                        }
+                    }
+                }
+                UiEvent::SummaryReady { tab_id, text } => {
+                    if let Some(t) = self.tab_by_id_mut(tab_id) {
+                        t.summary_pending = false;
+                        if !text.trim().is_empty() {
+                            t.held_summary = Some(text);
+                        }
                     }
                 }
                 UiEvent::CustomSkinCreated { tab_id, palette } => {
@@ -2903,6 +3249,17 @@ impl TuiApp {
                 }
             }
         }
+        // A prompt queued while busy auto-sends once the active tab is idle.
+        if !self.tab().busy {
+            if let Some(q) = self.tab_mut().queued_prompt.take() {
+                if q.starts_with('/') {
+                    self.handle_slash_command(&q);
+                } else {
+                    self.dispatch_prompt(q, false);
+                }
+            }
+        }
+        any
     }
 
     fn handle_schedule_command(&mut self, arg: &str) {
@@ -3016,6 +3373,29 @@ impl TuiApp {
             return;
         }
 
+        // Home overlay owns the keyboard while open: pick a recent conversation, Enter opens a new tab.
+        if self.home_open {
+            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+            match key.code {
+                KeyCode::Up => self.home_cursor = self.home_cursor.saturating_sub(1),
+                KeyCode::Down => {
+                    if self.home_cursor + 1 < self.home_items.len() {
+                        self.home_cursor += 1;
+                    }
+                }
+                KeyCode::Enter => {
+                    if let Some(s) = self.home_items.get(self.home_cursor).cloned() {
+                        self.home_open = false;
+                        self.resume_session_new_tab(s);
+                    }
+                }
+                KeyCode::Esc => self.home_open = false,
+                KeyCode::Left if ctrl => self.home_open = false,
+                _ => {}
+            }
+            return;
+        }
+
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -3037,6 +3417,14 @@ impl TuiApp {
                 }
                 KeyCode::Char('4') => {
                     self.view = WorkspaceView::Gallery;
+                    return;
+                }
+                KeyCode::Left => {
+                    self.editor.move_left(shift, true);
+                    return;
+                }
+                KeyCode::Right => {
+                    self.editor.move_right(shift, true);
                     return;
                 }
                 _ => {}
@@ -3141,7 +3529,7 @@ impl TuiApp {
                     return;
                 }
                 KeyCode::Left => {
-                    self.editor.move_left(shift, true);
+                    self.open_home();
                     return;
                 }
                 KeyCode::Right => {
@@ -3189,6 +3577,10 @@ impl TuiApp {
                 }
                 KeyCode::Char('w') => {
                     self.close_active_tab();
+                    return;
+                }
+                KeyCode::Char('T') => {
+                    self.reopen_closed_tab();
                     return;
                 }
                 KeyCode::Char('n') => {
@@ -3331,7 +3723,17 @@ impl TuiApp {
                 self.tab_mut().mode = next_mode;
                 self.refresh_system_message("");
             }
-            KeyCode::Enter => self.handle_submit(),
+            KeyCode::F(2) => {
+                self.cycle_recent_model();
+                return;
+            }
+            KeyCode::Enter => {
+                if key.modifiers.contains(KeyModifiers::SHIFT) {
+                    self.editor.insert_char('\n');
+                } else {
+                    self.handle_submit();
+                }
+            }
             KeyCode::Backspace => {
                 self.editor.backspace();
                 self.slash_cursor = 0;
@@ -3402,7 +3804,8 @@ impl TuiApp {
         let row = m.row;
         let composer_input_y = self.composer_area.y.saturating_add(1);
         let in_composer_row = self.composer_area.height >= 2
-            && row == composer_input_y
+            && row >= composer_input_y
+            && row < composer_input_y + self.composer_input_lines
             && col >= self.composer_area.x
             && col < self.composer_area.x + self.composer_area.width;
 
@@ -3434,7 +3837,7 @@ impl TuiApp {
                 if in_composer_row {
                     self.screen_sel = None;
                     self.composer_dragging = true;
-                    let char_col = col.saturating_sub(self.composer_area.x + 4) as usize;
+                    let char_col = self.composer_char_index(col, row);
                     self.editor.set_from_char_col(char_col, false);
                     self.editor.sel_anchor = Some(self.editor.cursor);
                 } else {
@@ -3449,7 +3852,7 @@ impl TuiApp {
             }
             MouseEventKind::Drag(MouseButton::Left) => {
                 if self.composer_dragging {
-                    let char_col = col.saturating_sub(self.composer_area.x + 4) as usize;
+                    let char_col = self.composer_char_index(col, row);
                     self.editor.set_from_char_col(char_col, true);
                 } else if let Some(sel) = &mut self.screen_sel {
                     if sel.dragging {
@@ -3503,7 +3906,15 @@ impl TuiApp {
         let header_h = if show_hero { 12 } else { 2 };
         let tab_h = if show_tabs { 1 } else { 0 };
         let approval_h = if self.pending_approvals.is_empty() { 0 } else { 3 };
-        let composer_h = 6; // top rule + input + bottom rule + FreeHand pill + 2-line quiet footer
+        // Composer grows with wrapped input lines (capped); the cursor line stays in view.
+        let cap = input_cap(size.width);
+        let (cur_line, _) = cursor_line_col(&self.editor.text, self.editor.cursor, cap);
+        let wrapped_n = wrap_input(&self.editor.text, cap).len();
+        let n_input = (wrapped_n.max(cur_line + 1) as u16).min(MAX_INPUT_LINES);
+        self.composer_cap = cap;
+        self.composer_scroll = cur_line.saturating_sub((MAX_INPUT_LINES - 1) as usize);
+        self.composer_input_lines = n_input;
+        let composer_h = 5 + n_input; // top rule + input lines + bottom rule + pill + 2-line footer
 
         let vert = Layout::default()
             .direction(Direction::Vertical)
@@ -3564,6 +3975,9 @@ impl TuiApp {
         }
         if self.skin_picker_open {
             self.render_skin_modal(f, size);
+        }
+        if self.home_open {
+            self.render_home_modal(f, size);
         }
 
         // Snapshot rendered cell text for accurate mouse click-and-drag copy anywhere on screen
@@ -3646,7 +4060,7 @@ impl TuiApp {
     /// Sketch-faithful Minimal hero: Musaid mascot + `Musaid` + `Your AI Co-worker` + hairline +
     /// 4 Workspace View icons (`≡` `⊞` `▤` `▦`) on left; `Agentic Recursive Harness v0.1.0` &
     /// active runtime line on right. Zero extra quick-action chips.
-    fn render_hero(&self, f: &mut Frame, area: Rect) {
+    fn render_hero(&mut self, f: &mut Frame, area: Rect) {
         let cols = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Length(24), Constraint::Min(30)])
@@ -3678,17 +4092,20 @@ impl TuiApp {
         f.render_widget(Paragraph::new(left_lines), cols[0]);
 
         // Right: Agentic Recursive Harness v0.1.0 + status lines
-        let tab = self.tab();
-        let resolved = tab.mode.resolve(&tab.provider, &tab.model);
-        let model_lbl = if tab.model.is_empty() { "model" } else { &tab.model };
-        let prov_lbl = if tab.provider.is_empty() {
-            "select provider & model (Ctrl+P)".to_string()
-        } else {
-            format!("{} ({model_lbl})", tab.provider)
+        let (resolved, prov_lbl, plan_mode) = {
+            let tab = self.tab();
+            let resolved = tab.mode.resolve(&tab.provider, &tab.model);
+            let model_lbl = if tab.model.is_empty() { "model" } else { &tab.model };
+            let prov_lbl = if tab.provider.is_empty() {
+                "select provider & model (Ctrl+P)".to_string()
+            } else {
+                format!("{} ({model_lbl})", tab.provider)
+            };
+            (resolved, prov_lbl, tab.plan_mode)
         };
-        let graph = TaskGraph::load(&self.workdir);
+        let graph = self.tab_graph();
         let (done_t, total_t) = graph.progress();
-        let recent_n = self.list_saved_sessions().len();
+        let recent_n = self.sessions_cached().len();
         let waiting_n = self.pending_approvals.len()
             + graph
                 .tasks
@@ -3708,7 +4125,7 @@ impl TuiApp {
                 Style::default().fg(self.theme.muted.color()),
             ),
         ];
-        if tab.plan_mode {
+        if plan_mode {
             title_spans.push(Span::raw("  "));
             title_spans.push(Span::styled(
                 " PLAN ",
@@ -3837,7 +4254,7 @@ impl TuiApp {
         f.render_widget(p, area);
     }
 
-    fn render_workspace_view(&self, f: &mut Frame, area: Rect) {
+    fn render_workspace_view(&mut self, f: &mut Frame, area: Rect) {
         match self.view {
             WorkspaceView::Live => self.render_live_view(f, area),
             WorkspaceView::Table => self.render_table_view(f, area),
@@ -3846,17 +4263,125 @@ impl TuiApp {
         }
     }
 
-    fn render_live_view(&self, f: &mut Frame, area: Rect) {
-        let tab = self.tab();
-
+    fn render_live_view(&mut self, f: &mut Frame, area: Rect) {
         // Clean borderless Minimal landing screen when feed is empty (matches Raj's sketch!)
-        if tab.feed.is_empty() && !tab.busy {
+        if self.tab().feed.is_empty() && !self.tab().busy {
             self.render_minimal_landing(f, area);
             return;
         }
 
-        let mut lines: Vec<Line<'static>> = Vec::new();
         let max_w = area.width.saturating_sub(4).max(32) as usize;
+        let key = {
+            let tab = self.tab();
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            let mut running = false;
+            for entry in &tab.feed {
+                match entry {
+                    FeedEntry::Tool { name, label, status, is_read } => {
+                        0u8.hash(&mut h);
+                        name.hash(&mut h);
+                        label.hash(&mut h);
+                        status.hash(&mut h);
+                        is_read.hash(&mut h);
+                        if status == "running" {
+                            running = true;
+                        }
+                    }
+                    FeedEntry::Diff { title, diff } => { 1u8.hash(&mut h); title.hash(&mut h); diff.hash(&mut h); }
+                    FeedEntry::User(t) => { 2u8.hash(&mut h); t.hash(&mut h); }
+                    FeedEntry::Assistant(t) => { 3u8.hash(&mut h); t.hash(&mut h); }
+                    FeedEntry::Thinking(t) => { 4u8.hash(&mut h); t.hash(&mut h); }
+                    FeedEntry::System(t) => { 5u8.hash(&mut h); t.hash(&mut h); }
+                }
+            }
+            FeedKey {
+                feed_len: tab.feed.len(),
+                sig: h.finish(),
+                calm: self.prefs.calm_mode,
+                width: area.width,
+                theme: self.theme.name.clone(),
+                anim: if running { self.tick / 2 } else { 0 },
+            }
+        };
+        let hit = matches!(&self.tab().feed_cache, Some((k, _)) if *k == key);
+        let mut lines = if hit {
+            self.tab().feed_cache.as_ref().unwrap().1.clone()
+        } else {
+            let built = self.build_feed_lines(max_w);
+            self.tab_mut().feed_cache = Some((key, built.clone()));
+            built
+        };
+
+        if self.tab().busy {
+            if !self.tab().streaming_buf.is_empty() {
+                // Re-parse the growing stream at most ~10fps instead of on every chunk.
+                let skey = StreamKey {
+                    bucket: self.tick / 2,
+                    len: self.tab().streaming_buf.len(),
+                    width: area.width,
+                    theme: self.theme.name.clone(),
+                };
+                let shit = matches!(&self.tab().stream_cache, Some((k, _)) if *k == skey);
+                let slines = if shit {
+                    self.tab().stream_cache.as_ref().unwrap().1.clone()
+                } else {
+                    let built = render::render_markdown(&self.tab().streaming_buf, &self.theme, max_w);
+                    self.tab_mut().stream_cache = Some((skey, built.clone()));
+                    built
+                };
+                lines.push(Line::from(vec![Span::styled(
+                    "◆ Musaid ARH (streaming)",
+                    Style::default().fg(self.theme.success.color()).add_modifier(Modifier::BOLD),
+                )]));
+                lines.extend(slines);
+            } else {
+                let icon = if self.prefs.calm_mode {
+                    "●"
+                } else {
+                    SPINNER[self.tick % SPINNER.len()]
+                };
+                lines.push(Line::from(vec![Span::styled(
+                    format!("  {icon} {}", self.tab().status_phase),
+                    Style::default().fg(self.theme.warning.color()),
+                )]));
+            }
+        }
+
+        let tab = self.tab();
+        let inner_height = area.height.saturating_sub(2) as usize;
+        let inner_width = area.width.saturating_sub(4).max(20) as usize;
+        let est_rows: usize = lines
+            .iter()
+            .map(|l| l.width().max(1).div_ceil(inner_width))
+            .sum();
+        let max_scroll = est_rows.saturating_sub(inner_height) as u16;
+        let scroll_y = max_scroll.saturating_sub(tab.scroll_from_bottom);
+
+        let mut p = Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .scroll((scroll_y, 0));
+
+        if self.layout == LayoutMode::Studio {
+            let title = if tab.scroll_from_bottom > 0 {
+                format!(" {} (scrolled -{} · End to follow) ", tab.title, tab.scroll_from_bottom)
+            } else {
+                format!(" {} ", tab.title)
+            };
+            p = p.block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(self.theme.border.color()))
+                    .title(Span::styled(title, Style::default().fg(self.theme.fg.color()))),
+            );
+        }
+        f.render_widget(p, area);
+    }
+
+    /// Feed entries → styled lines; cached by `render_live_view` so markdown is parsed only on change.
+    fn build_feed_lines(&self, max_w: usize) -> Vec<Line<'static>> {
+        let tab = self.tab();
+        let mut lines: Vec<Line<'static>> = Vec::new();
         let mut folded_reads = 0usize;
 
         let flush_folded = |count: &mut usize, out: &mut Vec<Line<'static>>, theme: &ThemePalette| {
@@ -3970,62 +4495,13 @@ impl TuiApp {
             }
         }
         flush_folded(&mut folded_reads, &mut lines, &self.theme);
-
-        if tab.busy {
-            if !tab.streaming_buf.is_empty() {
-                lines.push(Line::from(Span::styled(
-                    "◆ Musaid ARH (streaming)",
-                    Style::default()
-                        .fg(self.theme.success.color())
-                        .add_modifier(Modifier::BOLD),
-                )));
-                lines.extend(render::render_markdown(&tab.streaming_buf, &self.theme, max_w));
-            } else {
-                let icon = if self.prefs.calm_mode {
-                    "●"
-                } else {
-                    SPINNER[self.tick % SPINNER.len()]
-                };
-                lines.push(Line::from(Span::styled(
-                    format!("  {icon} {}", tab.status_phase),
-                    Style::default().fg(self.theme.warning.color()),
-                )));
-            }
-        }
-
-        let inner_height = area.height.saturating_sub(2) as usize;
-        let inner_width = area.width.saturating_sub(4).max(20) as usize;
-        let est_rows: usize = lines
-            .iter()
-            .map(|l| l.width().max(1).div_ceil(inner_width))
-            .sum();
-        let max_scroll = est_rows.saturating_sub(inner_height) as u16;
-        let scroll_y = max_scroll.saturating_sub(tab.scroll_from_bottom);
-
-        let mut p = Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .scroll((scroll_y, 0));
-
-        if self.layout == LayoutMode::Studio {
-            let title = if tab.scroll_from_bottom > 0 {
-                format!(" {} (scrolled -{} · End to follow) ", tab.title, tab.scroll_from_bottom)
-            } else {
-                format!(" {} ", tab.title)
-            };
-            p = p.block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(self.theme.border.color()))
-                    .title(Span::styled(title, Style::default().fg(self.theme.fg.color()))),
-            );
-        }
-        f.render_widget(p, area);
+        lines
     }
 
     /// Borderless `Needs input` / `Recent` landing list matching Raj's sketch.
-    fn render_minimal_landing(&self, f: &mut Frame, area: Rect) {
+    fn render_minimal_landing(&mut self, f: &mut Frame, area: Rect) {
         let mut lines: Vec<Line<'static>> = vec![Line::raw("")];
-        let graph = TaskGraph::load(&self.workdir);
+        let graph = self.tab_graph();
 
         // Section 1: Needs input (pending approvals + blocked tasks)
         lines.push(Line::from(Span::styled(
@@ -4072,7 +4548,7 @@ impl TuiApp {
                 .fg(self.theme.muted.color())
                 .add_modifier(Modifier::BOLD),
         )));
-        let sessions = self.list_saved_sessions();
+        let sessions = self.sessions_cached();
         if !sessions.is_empty() {
             for s in sessions.iter().take(6) {
                 let preview = s
@@ -4130,8 +4606,8 @@ impl TuiApp {
     }
 
     /// Table View (`Alt+2` / `/view table`): structured Task DAG & readiness table.
-    fn render_table_view(&self, f: &mut Frame, area: Rect) {
-        let g = TaskGraph::load(&self.workdir);
+    fn render_table_view(&mut self, f: &mut Frame, area: Rect) {
+        let g = self.tab_graph();
         if g.tasks.is_empty() {
             let p = Paragraph::new(vec![
                 Line::raw(""),
@@ -4184,8 +4660,8 @@ impl TuiApp {
     }
 
     /// Board View (`Alt+3` / `/view board`): 3-column terminal Kanban board.
-    fn render_board_view(&self, f: &mut Frame, area: Rect) {
-        let g = TaskGraph::load(&self.workdir);
+    fn render_board_view(&mut self, f: &mut Frame, area: Rect) {
+        let g = self.tab_graph();
         let cols = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([
@@ -4284,7 +4760,7 @@ impl TuiApp {
     }
 
     /// Gallery View (`Alt+4` / `/view gallery`): 2-column card grid of sessions, tabs, and milestones.
-    fn render_gallery_view(&self, f: &mut Frame, area: Rect) {
+    fn render_gallery_view(&mut self, f: &mut Frame, area: Rect) {
         let mut cards: Vec<(String, String, String)> = Vec::new();
         for t in &self.tabs {
             cards.push((
@@ -4293,14 +4769,14 @@ impl TuiApp {
                 format!("{} msgs · {} tools · ~{} tok", t.history.len(), t.meter.tool_calls, t.meter.ctx_tokens),
             ));
         }
-        for s in self.list_saved_sessions().into_iter().take(6) {
+        for s in self.sessions_cached().into_iter().take(6) {
             cards.push((
                 format!("Session: {}", s.tag),
                 format!("{} · {}", s.provider, format_age(s.saved_at_ms)),
                 format!("{} messages · `/sessions resume {}`", s.history.len(), s.tag),
             ));
         }
-        let g = TaskGraph::load(&self.workdir);
+        let g = self.tab_graph();
         if !g.tasks.is_empty() {
             let (d, tot) = g.progress();
             cards.push((
@@ -4346,7 +4822,7 @@ impl TuiApp {
         f.render_widget(Paragraph::new(right_lines).wrap(Wrap { trim: false }), cols[1]);
     }
 
-    fn render_sidebar(&self, f: &mut Frame, area: Rect) {
+    fn render_sidebar(&mut self, f: &mut Frame, area: Rect) {
         let sections = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -4397,7 +4873,7 @@ impl TuiApp {
         );
         f.render_widget(meter_w, sections[1]);
 
-        let g = TaskGraph::load(&self.workdir);
+        let g = self.tab_graph();
         let (done_t, total_t) = g.progress();
         let mut task_lines: Vec<Line<'static>> = Vec::new();
         if g.tasks.is_empty() {
@@ -4515,53 +4991,62 @@ impl TuiApp {
     /// Line 3: `FreeHand` pill + `provider · model · OSAR`
     /// Line 4: `Context X.XK / 48K · Tasks D/T · Skin: <name>`
     /// Line 5: `/ commands · tab mode · alt+1-4 views · ctrl+p provider · ctrl+b studio · ctrl+k skins · ctrl+c exit`
-    fn render_composer(&self, f: &mut Frame, area: Rect) {
+    fn render_composer(&mut self, f: &mut Frame, area: Rect) {
+        let cap = self.composer_cap.max(8);
+        let scroll = self.composer_scroll;
+        let n_input = self.composer_input_lines.max(1) as usize;
+        let layout = layout_input(&self.editor.text, cap);
+        self.composer_line_starts = layout.iter().map(|(s, _)| *s).collect();
+        let wrapped: Vec<String> = layout.into_iter().map(|(_, s)| s).collect();
         let tab = self.tab();
         let rule = "─".repeat(area.width as usize);
         let rule_style = Style::default().fg(self.theme.border.color());
 
-        let prompt_line = if self.editor.is_empty() && !tab.busy {
-            Line::from(vec![
-                Span::styled("▌ ", Style::default().fg(self.theme.accent.color()).add_modifier(Modifier::BOLD)),
-                Span::styled("> ", Style::default().fg(self.theme.accent.color()).add_modifier(Modifier::BOLD)),
-                Span::styled(
+        // Wrapped multi-line input: char-wrap at composer width, selection spans split per line.
+        let sel_chars = self.editor.selection().map(|(s, e)| {
+            (self.editor.text[..s].chars().count(), self.editor.text[..e].chars().count())
+        });
+        let mut input_lines: Vec<Line<'static>> = Vec::new();
+        for i in 0..n_input {
+            let gi = scroll + i;
+            let mut spans = if gi == 0 {
+                vec![
+                    Span::styled("▌ ", Style::default().fg(self.theme.accent.color()).add_modifier(Modifier::BOLD)),
+                    Span::styled("> ", Style::default().fg(self.theme.accent.color()).add_modifier(Modifier::BOLD)),
+                ]
+            } else {
+                vec![Span::raw("    ")]
+            };
+            let line_text = wrapped.get(gi).cloned().unwrap_or_default();
+            if gi == 0 && self.editor.is_empty() && !tab.busy {
+                spans.push(Span::styled(
                     "Ask anything... \"Build a landing page or run /next\"",
                     Style::default().fg(self.theme.muted.color()),
-                ),
-            ])
-        } else {
-            let mut spans = vec![
-                Span::styled("▌ ", Style::default().fg(self.theme.accent.color()).add_modifier(Modifier::BOLD)),
-                Span::styled("> ", Style::default().fg(self.theme.accent.color()).add_modifier(Modifier::BOLD)),
-            ];
-            if let Some((s, e)) = self.editor.selection() {
-                if s > 0 {
-                    spans.push(Span::styled(
-                        self.editor.text[..s].to_string(),
-                        Style::default().fg(self.theme.fg.color()),
-                    ));
-                }
-                spans.push(Span::styled(
-                    self.editor.text[s..e].to_string(),
-                    Style::default()
-                        .fg(self.theme.accent_fg.color())
-                        .bg(self.theme.accent.color())
-                        .add_modifier(Modifier::BOLD),
                 ));
-                if e < self.editor.text.len() {
-                    spans.push(Span::styled(
-                        self.editor.text[e..].to_string(),
-                        Style::default().fg(self.theme.fg.color()),
-                    ));
-                }
+            } else if let Some((ss, se)) = sel_chars {
+                let g0 = self.composer_line_starts.get(gi).copied().unwrap_or(gi * cap);
+                let line_chars: Vec<char> = line_text.chars().collect();
+                let g1 = g0 + line_chars.len();
+                let fg = self.theme.fg.color();
+                let sel_style = Style::default()
+                    .fg(self.theme.accent_fg.color())
+                    .bg(self.theme.accent.color())
+                    .add_modifier(Modifier::BOLD);
+                let seg = |a: usize, b: usize, selected: bool, out: &mut Vec<Span<'static>>| {
+                    if b <= a {
+                        return;
+                    }
+                    let s: String = line_chars[a - g0..b - g0].iter().collect();
+                    out.push(Span::styled(s, if selected { sel_style } else { Style::default().fg(fg) }));
+                };
+                seg(g0, ss.min(g1).max(g0), false, &mut spans);
+                seg(ss.max(g0).min(g1), se.max(g0).min(g1), true, &mut spans);
+                seg(se.max(g0).min(g1), g1, false, &mut spans);
             } else {
-                spans.push(Span::styled(
-                    self.editor.text.clone(),
-                    Style::default().fg(self.theme.fg.color()),
-                ));
+                spans.push(Span::styled(line_text, Style::default().fg(self.theme.fg.color())));
             }
-            Line::from(spans)
-        };
+            input_lines.push(Line::from(spans));
+        }
 
         let resolved = tab.mode.resolve(&tab.provider, &tab.model);
         let model_lbl = if tab.model.is_empty() { "model" } else { &tab.model };
@@ -4602,9 +5087,10 @@ impl TuiApp {
             }
         }
 
-        let g = TaskGraph::load(&self.workdir);
-        let (done_t, total_t) = g.progress();
         let ctx_k = tab.meter.ctx_tokens as f64 / 1000.0;
+        let tab_busy = tab.busy;
+        let g = self.tab_graph();
+        let (done_t, total_t) = g.progress();
         let footer1 = Line::from(Span::styled(
             format!(
                 " Context {ctx_k:.1}K / 48K  ·  Tasks {done_t}/{total_t}  ·  Skin: {}",
@@ -4613,24 +5099,22 @@ impl TuiApp {
             Style::default().fg(self.theme.muted.color()),
         ));
         let footer2 = Line::from(Span::styled(
-            " / commands · shift+arrows/mouse select · ctrl+c/x/v/z/y · alt+1-4 views · ctrl+b studio · ctrl+k skins",
+            " / commands · shift+enter newline · F2 models · ctrl+shift+t reopen tab · alt+1-4 views · ctrl+k skins",
             Style::default().fg(self.theme.border.color()),
         ));
 
-        let lines = vec![
-            Line::from(Span::styled(rule.clone(), rule_style)),
-            prompt_line,
-            Line::from(Span::styled(rule, rule_style)),
-            Line::from(badge_spans),
-            footer1,
-            footer2,
-        ];
+        let mut lines = vec![Line::from(Span::styled(rule.clone(), rule_style))];
+        lines.extend(input_lines);
+        lines.push(Line::from(Span::styled(rule, rule_style)));
+        lines.push(Line::from(badge_spans));
+        lines.push(footer1);
+        lines.push(footer2);
         f.render_widget(Paragraph::new(lines), area);
 
-        if !tab.busy && self.wizard.is_none() && !self.skin_picker_open {
-            let col = self.editor.text[..self.editor.cursor].chars().count() as u16;
-            let x = (area.x + 4 + col).min(area.x + area.width.saturating_sub(1));
-            let y = area.y + 1;
+        if !tab_busy && self.wizard.is_none() && !self.skin_picker_open && !self.home_open {
+            let (cl, cc) = cursor_line_col(&self.editor.text, self.editor.cursor, cap);
+            let x = (area.x + 4 + cc as u16).min(area.x + area.width.saturating_sub(1));
+            let y = area.y + 1 + cl.saturating_sub(scroll) as u16;
             f.set_cursor_position((x, y));
         }
     }
@@ -4727,6 +5211,66 @@ impl TuiApp {
                     .title(" @file Context Picker (↑/↓ · Tab/Enter attach · Esc dismiss) "),
             );
         f.render_widget(list, rect);
+    }
+
+    /// Home overlay (Ctrl+Left): recent conversations, ↑/↓ + Enter to resume in a new tab.
+    fn render_home_modal(&self, f: &mut Frame, area: Rect) {
+        let w = 76u16.min(area.width.saturating_sub(4));
+        let rows = self.home_items.len().min(12) as u16;
+        let h = (rows + 6).min(area.height.saturating_sub(4)).max(8);
+        let x = area.x + (area.width.saturating_sub(w)) / 2;
+        let y = area.y + (area.height.saturating_sub(h)) / 2;
+        let panel = Rect::new(x, y, w, h);
+        f.render_widget(Clear, panel);
+
+        let mut lines: Vec<Line<'static>> = vec![
+            Line::from(Span::styled(
+                " Home — recent conversations ",
+                Style::default().fg(self.theme.accent.color()).add_modifier(Modifier::BOLD),
+            )),
+            Line::raw(""),
+        ];
+        if self.home_items.is_empty() {
+            lines.push(Line::styled(
+                "  No conversations yet — sessions auto-save after every reply.",
+                Style::default().fg(self.theme.muted.color()),
+            ));
+        }
+        let visible = (h as usize).saturating_sub(5);
+        for (i, s) in self.home_items.iter().take(visible).enumerate() {
+            let preview = s
+                .feed
+                .iter()
+                .rev()
+                .find_map(|e| match e {
+                    FeedEntry::User(u) => Some(u.replace('\n', " ")),
+                    _ => None,
+                })
+                .unwrap_or_else(|| format!("{} messages ({})", s.history.len(), s.provider));
+            let cut: String = preview.chars().take((w as usize).saturating_sub(36)).collect();
+            let active = i == self.home_cursor;
+            let style = if active {
+                Style::default().fg(self.theme.accent_fg.color()).bg(self.theme.accent.color())
+            } else {
+                Style::default().fg(self.theme.fg.color())
+            };
+            lines.push(Line::from(vec![
+                Span::styled(if active { " ▸ " } else { "   " }, style),
+                Span::styled(format!("{:<18} ", s.tag), style.add_modifier(Modifier::BOLD)),
+                Span::styled(cut, style),
+                Span::styled(format!("  {}", format_age(s.saved_at_ms)), style),
+            ]));
+        }
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(
+            " ↑/↓ select · Enter open in new tab · Esc/Ctrl+Left close",
+            Style::default().fg(self.theme.muted.color()),
+        ));
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(self.theme.border.color()))
+            .style(Style::default().bg(self.theme.bg.color()));
+        f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), panel);
     }
 
     fn render_skin_modal(&self, f: &mut Frame, area: Rect) {
@@ -4963,9 +5507,52 @@ pub fn fuzzy_match_files(files: &[(String, usize)], query: &str, limit: usize) -
         .collect()
 }
 
+/// Parse a `20-45` style 1-based inclusive line range.
+fn parse_line_range(r: &str) -> Option<(usize, usize)> {
+    let (a, b) = r.split_once('-')?;
+    let a: usize = a.trim().parse().ok()?;
+    let b: usize = b.trim().parse().ok()?;
+    if a >= 1 && b >= a { Some((a, b)) } else { None }
+}
+
+fn expand_ref_path(base: &std::path::Path, p: &str) -> std::path::PathBuf {
+    if let Some(rest) = p.strip_prefix("~/") {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    }
+    let pb = std::path::PathBuf::from(p);
+    if pb.is_absolute() { pb } else { base.join(pb) }
+}
+
+/// Named references (opencode-style): project `.arh/references.json`, then global
+/// `<data>/arh/references.json`. Values: `{"alias": {"path": "...", "description": "..."}}`
+/// or the string shorthand `{"alias": "../docs"}`.
+fn load_references(workdir: &std::path::Path) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    let global = dirs::data_local_dir().unwrap_or_default().join("arh").join("references.json");
+    for p in [workdir.join(".arh").join("references.json"), global] {
+        let Ok(raw) = std::fs::read_to_string(&p) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
+        let Some(obj) = v.as_object() else { continue };
+        for (alias, spec) in obj {
+            let (path, desc) = if let Some(s) = spec.as_str() {
+                (s.to_string(), String::new())
+            } else {
+                (spec["path"].as_str().unwrap_or("").to_string(), spec["description"].as_str().unwrap_or("").to_string())
+            };
+            if !alias.is_empty() && !path.is_empty() && !out.iter().any(|(a, _, _): &(String, String, String)| a == alias) {
+                out.push((alias.clone(), path, desc));
+            }
+        }
+    }
+    out
+}
+
 /// Expand `@relative/path` mentions in a prompt into bounded `<file path="...">...</file>` context blocks.
 pub fn expand_at_file_mentions(workdir: &std::path::Path, prompt: &str) -> String {
     let base = std::fs::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf());
+    let refs = load_references(&base);
     let mut blocks = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for raw in prompt.split_whitespace() {
@@ -4976,13 +5563,49 @@ pub fn expand_at_file_mentions(workdir: &std::path::Path, prompt: &str) -> Strin
         if clean.is_empty() || !seen.insert(clean.to_string()) {
             continue;
         }
-        let target = base.join(clean);
+        // @file#20-45 attaches only the requested line range (opencode-style).
+        let (path_part, range) = match clean.split_once('#') {
+            Some((p, r)) => (p, Some(r)),
+            None => (clean, None),
+        };
+        let target = base.join(path_part);
         if let Ok(canon) = std::fs::canonicalize(&target) {
             if canon.starts_with(&base) && canon.is_file() {
                 if let Ok(body) = std::fs::read_to_string(&canon) {
-                    let cut: String = body.chars().take(12_000).collect();
-                    blocks.push(format!("<file path=\"{clean}\">\n{cut}\n</file>"));
+                    let cut: String = if let Some((a, b)) = range.and_then(parse_line_range) {
+                        body.lines().enumerate()
+                            .filter(|(i, _)| i + 1 >= a && i + 1 <= b)
+                            .map(|(i, l)| format!("{:>4} | {l}", i + 1))
+                            .collect::<Vec<_>>().join("\n").chars().take(12_000).collect()
+                    } else {
+                        body.chars().take(12_000).collect()
+                    };
+                    blocks.push(format!(
+                        "<file path=\"{path_part}\"{}>\n{cut}\n</file>",
+                        range.map(|r| format!(" lines=\"{r}\"")).unwrap_or_default()
+                    ));
                 }
+                continue;
+            }
+        }
+        // Named reference alias → non-recursive listing of the external directory.
+        if let Some((_, rpath, desc)) = refs.iter().find(|(a, _, _)| a == clean) {
+            let rp = expand_ref_path(&base, rpath);
+            if rp.is_dir() {
+                let mut entries: Vec<String> = std::fs::read_dir(&rp).into_iter().flatten().flatten()
+                    .map(|e| {
+                        let n = e.file_name().to_string_lossy().to_string();
+                        if e.path().is_dir() { format!("{n}/") } else { n }
+                    })
+                    .collect();
+                entries.sort();
+                entries.truncate(200);
+                blocks.push(format!(
+                    "<reference alias=\"{clean}\" path=\"{}\"{}>\n{}\n</reference>",
+                    rp.display(),
+                    if desc.is_empty() { String::new() } else { format!(" description=\"{desc}\"") },
+                    entries.join("\n")
+                ));
             }
         }
     }
@@ -5124,11 +5747,64 @@ fn next_word_boundary(s: &str, idx: usize) -> usize {
     i
 }
 
+/// Maximum visible composer input lines before the window scrolls with the cursor.
+const MAX_INPUT_LINES: u16 = 6;
+
+/// Chars per visual input line (4 columns reserved for the `▌ > ` / indent prefix).
+fn input_cap(width: u16) -> usize {
+    (width.saturating_sub(4) as usize).max(8)
+}
+
+/// Char-wrap composer text into visual lines of `cap` chars, honoring explicit newlines.
+/// Each entry is (global char start, line text); always at least one line.
+fn layout_input(text: &str, cap: usize) -> Vec<(usize, String)> {
+    let mut lines: Vec<(usize, String)> = vec![(0, String::new())];
+    let mut g = 0usize;
+    for ch in text.chars() {
+        if ch == '\n' {
+            lines.push((g + 1, String::new()));
+        } else {
+            if lines.last().unwrap().1.chars().count() >= cap {
+                lines.push((g, String::new()));
+            }
+            lines.last_mut().unwrap().1.push(ch);
+        }
+        g += 1;
+    }
+    lines
+}
+
+/// Char-wrap only (no explicit-newline handling needed for counting).
+fn wrap_input(text: &str, cap: usize) -> Vec<String> {
+    layout_input(text, cap).into_iter().map(|(_, s)| s).collect()
+}
+
+/// Visual (line, col) of a byte cursor index under the layout. A cursor at the end of a
+/// completely full line wraps to the next visual line.
+fn cursor_line_col(text: &str, cursor: usize, cap: usize) -> (usize, usize) {
+    let before = text[..cursor.min(text.len())].chars().count();
+    let lines = layout_input(text, cap);
+    let mut li = 0;
+    for (i, (start, _)) in lines.iter().enumerate() {
+        if *start <= before {
+            li = i;
+        } else {
+            break;
+        }
+    }
+    let mut col = before - lines[li].0;
+    if col >= cap {
+        li += 1;
+        col = 0;
+    }
+    (li, col)
+}
+
 struct TerminalGuard;
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture);
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::SetCursorStyle::DefaultUserShape);
     }
 }
 
@@ -5143,28 +5819,50 @@ pub async fn run_tui(
 ) -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture, crossterm::cursor::SetCursorStyle::BlinkingBlock)?;
     let _guard = TerminalGuard;
 
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
     let mut app = TuiApp::new(harness, workdir, user, provider, model, mode);
 
+    let mut first_draw = true;
     loop {
-        app.drain_events();
-        app.tick = app.tick.wrapping_add(1);
-        terminal.draw(|f| app.render(f))?;
-
-        if app.should_quit {
-            break;
-        }
+        // Redraw only when something changed — idle frames cost zero (typing stays responsive).
+        let mut dirty = app.drain_events();
 
         if event::poll(Duration::from_millis(50))? {
             match event::read()? {
-                Event::Key(k) => app.handle_key(k),
-                Event::Mouse(m) => app.handle_mouse(m),
+                Event::Key(k) => {
+                    if k.code == KeyCode::Enter && k.kind == KeyEventKind::Press {
+                        app.sessions_cache = None;
+                        for t in &mut app.tabs {
+                            t.graph_cache = None;
+                        }
+                    }
+                    app.handle_key(k);
+                    dirty = true;
+                }
+                Event::Mouse(m) => {
+                    app.handle_mouse(m);
+                    dirty = true;
+                }
+                Event::Resize(..) => dirty = true,
                 _ => {}
             }
+        }
+
+        if app.toast.is_some() || app.tabs.iter().any(|t| t.busy) {
+            dirty = true;
+        }
+        app.tick = app.tick.wrapping_add(1);
+        if dirty || first_draw {
+            terminal.draw(|f| app.render(f))?;
+            first_draw = false;
+        }
+
+        if app.should_quit {
+            break;
         }
     }
 
@@ -5174,6 +5872,30 @@ pub async fn run_tui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn composer_wraps_input_and_maps_cursor_to_visual_lines() {
+        assert_eq!(wrap_input("", 10), vec![String::new()]);
+        assert_eq!(wrap_input("abcdefghij", 10), vec!["abcdefghij"]);
+        assert_eq!(wrap_input("abcdefghijk", 10), vec!["abcdefghij", "k"]);
+        // Cursor at the end of a full line sits on the next visual line.
+        assert_eq!(cursor_line_col("abcdefghij", 10, 10), (1, 0));
+        assert_eq!(cursor_line_col("abcdefghijk", 11, 10), (1, 1));
+        assert_eq!(cursor_line_col("abc", 2, 10), (0, 2));
+        // Multibyte chars count as one column each.
+        assert_eq!(wrap_input("héllo🚀wörld", 6), vec!["héllo🚀", "wörld"]);
+        assert_eq!(cursor_line_col("héllo🚀wörld", "héllo🚀".len(), 6), (1, 0));
+        assert!(input_cap(20) >= 8 && input_cap(0) >= 8);
+        // Explicit newlines (Shift+Enter) force line breaks independent of width.
+        let l = layout_input("ab\ncd", 10);
+        assert_eq!(l, vec![(0, "ab".to_string()), (3, "cd".to_string())]);
+        assert_eq!(cursor_line_col("ab\ncd", 3, 10), (1, 0));
+        assert_eq!(cursor_line_col("ab\ncd", 5, 10), (1, 2));
+        assert_eq!(parse_line_range("20-45"), Some((20, 45)));
+        assert_eq!(parse_line_range("0-5"), None);
+        assert_eq!(parse_line_range("9-2"), None);
+        assert_eq!(parse_line_range("abc"), None);
+    }
 
     #[test]
     fn utf8_cursor_boundaries_handle_multibyte_chars() {

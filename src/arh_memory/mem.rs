@@ -33,7 +33,27 @@ impl Graph for MemGraph {
     }
     fn get(&self, id: &str) -> Option<Node> { self.st().nodes.get(id).map(|s| s.n.clone()) }
     fn set_not_latest(&self, id: &str) {
-        if let Some(s) = self.st().nodes.get_mut(id) { s.n.is_latest = false; s.n.updated_at = super::now_ms(); }
+        if let Some(s) = self.st().nodes.get_mut(id) { s.n.is_latest = false; s.n.status = super::MemStatus::Superseded; s.n.updated_at = super::now_ms(); }
+    }
+    fn set_status(&self, id: &str, status: super::MemStatus) {
+        if let Some(s) = self.st().nodes.get_mut(id) { s.n.status = status; s.n.updated_at = super::now_ms(); }
+    }
+    fn set_confidence(&self, id: &str, confidence: f64) {
+        if let Some(s) = self.st().nodes.get_mut(id) { s.n.confidence = confidence.clamp(0.0, 1.0); s.n.updated_at = super::now_ms(); }
+    }
+    fn bump_evidence(&self, id: &str) {
+        if let Some(s) = self.st().nodes.get_mut(id) { s.n.evidence_count += 1; s.n.updated_at = super::now_ms(); }
+    }
+    fn list_filtered(&self, ns: &str, kind: Option<Kind>, status: Option<super::MemStatus>, scope: Option<super::ScopeType>, limit: usize) -> Vec<Node> {
+        let now = super::now_ms();
+        let s = self.st();
+        let mut v: Vec<&Node> = s.nodes.values().map(|s| &s.n)
+            .filter(|n| n.ns == ns && n.is_latest && kind.is_none_or(|k| n.kind == k)
+                && status.is_none_or(|st| n.status == st) && scope.is_none_or(|sc| n.scope_type == sc)
+                && n.expires_at.is_none_or(|e| e > now))
+            .collect();
+        v.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        v.into_iter().take(limit).cloned().collect()
     }
     fn relate(&self, src: &str, dst: &str, kind: EdgeKind) {
         let mut s = self.st();

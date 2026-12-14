@@ -11,8 +11,10 @@
 //! - **Claude Code / OpenCode / DeepSeek Harness Ergonomics**: surgical `code.edit` with instant
 //!   diagnostics, line-numbered `code.read`, fast `code.search`/`code.glob`, parallel read-only
 //!   tool batches, deterministic prompt caching, and pure-Rust Boa Code Mode (`code.exec`).
+pub mod capability;
 pub mod codemode;
 pub mod context;
+pub mod lessons;
 pub mod diagnostics;
 pub mod loop_engine;
 pub mod optimizer;
@@ -152,13 +154,29 @@ impl Harness {
             .collect::<Vec<_>>()
             .join("\n");
         let profile = self.mem.profile("local").unwrap_or_default();
+        // Capability-adaptive scaffolds (spec v2 §2.2): observed outcomes, not model branding.
+        let now = crate::osar_core::now_ms();
+        let cap = self
+            .rt
+            .store
+            .usage_by_model(now - capability::WINDOW_MS, now)
+            .ok()
+            .and_then(|rows| capability::CapabilityProfile::from_rows(&rows, &agent.provider, &agent.model));
+        let scaffolds = context::ScaffoldConfig::select(matches!(resolved, HarnessMode::Structured), cap.as_ref());
         let prompt_text = match resolved {
             HarnessMode::FreeHand | HarnessMode::Auto => {
-                // FreeHand: descriptive only, no per-family rules.
-                freehand_system_prompt(workdir, &probes, &skills_block, &profile, &tools)
+                // FreeHand: descriptive only; scaffolds appear only when capability evidence asks for them.
+                let base = freehand_system_prompt(workdir, &probes, &skills_block, &profile, &tools);
+                if scaffolds.any() {
+                    let steps = context::scaffold_steps(&scaffolds, &tools);
+                    let list: Vec<String> = steps.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect();
+                    format!("{base}\n\nHow to work:\n{}", list.join("\n"))
+                } else {
+                    base
+                }
             }
             HarnessMode::Structured => {
-                structured_system_prompt(workdir, &probes, &skills_block, &profile, &tools)
+                context::structured_system_prompt_with(workdir, &probes, &skills_block, &profile, &tools, &scaffolds)
             }
         };
         prompt_text

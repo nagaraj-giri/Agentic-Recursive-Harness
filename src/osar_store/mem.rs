@@ -265,6 +265,23 @@ impl MemStore {
         Ok(v)
     }
 
+    /// Per-(provider, model) rollup for capability profiles (spec v2 §2.2).
+    pub fn usage_by_model(&self, from_ms: i64, to_ms: i64) -> Result<Vec<Value>> {
+        let s = self.st();
+        let mut groups: HashMap<(String, String), (i64, i64, i64, f64)> = HashMap::new();
+        for (_, u) in s.usage.iter().filter(|(at, u)| *at >= from_ms && *at <= to_ms && !u.provider.is_empty()) {
+            let e = groups.entry((u.provider.clone(), u.model.clone())).or_default();
+            e.0 += 1; e.1 += !u.ok as i64; e.2 += u.ms as i64; e.3 += u.cost_aed;
+        }
+        let mut v: Vec<Value> = groups.into_iter().map(|((provider, model), (calls, err, ms, cost))| {
+            json!({"provider": provider, "model": model, "calls": calls, "errors": err,
+                "avg_ms": ms / calls, "cost_aed": (cost * 10000.0).round() / 10000.0})
+        }).collect();
+        v.sort_by(|a, b| b["calls"].as_i64().unwrap_or(0).cmp(&a["calls"].as_i64().unwrap_or(0)));
+        v.truncate(500);
+        Ok(v)
+    }
+
     // ------------------------------------------------ spans
     pub fn write_spans(&self, spans: &[SpanData]) {
         let mut s = self.st();

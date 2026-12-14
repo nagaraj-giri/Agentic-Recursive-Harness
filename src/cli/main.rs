@@ -136,6 +136,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: MemCmd,
     },
+    /// Manage learned lessons: weighted signals, confidence lifecycle, promotion to memory
+    Learn {
+        #[command(subcommand)]
+        cmd: LearnCmd,
+    },
     /// Inspect configured providers, browse 75+ model catalog, or set up BYOK/local providers
     Providers {
         #[command(subcommand)]
@@ -280,6 +285,26 @@ enum ReplayCmd {
 }
 
 #[derive(Subcommand)]
+enum LearnCmd {
+    /// Add a candidate lesson (must be an actionable reusable rule)
+    Add {
+        text: String,
+        #[arg(long, default_value = "implicit")]
+        source: String,
+    },
+    /// List lessons with status, confidence and evidence
+    List,
+    /// Explicitly confirm a lesson (strong positive signal)
+    Confirm { id: String },
+    /// Explicitly reject a lesson (strong negative signal)
+    Reject { id: String },
+    /// Apply a signal: confirm|reject|success|failure|reuse
+    Signal { id: String, kind: String },
+    /// Promote active lessons into long-term memory
+    Promote,
+}
+
+#[derive(Subcommand)]
 enum MemCmd {
     /// Add a fact, preference, or episode to local memory
     Add {
@@ -301,6 +326,32 @@ enum MemCmd {
     Profile {
         #[arg(long, default_value = "local")]
         ns: String,
+    },
+    /// Inspect one memory: status, provenance, confidence, evidence, scope
+    Show { id: String },
+    /// Confirm a memory as correct (raises confidence, marks confirmed)
+    Confirm { id: String },
+    /// Dispute a memory (halves confidence, marks disputed, keeps evidence)
+    Dispute { id: String },
+    /// Replace a memory with corrected text; the old record is superseded, history kept
+    Correct {
+        id: String,
+        text: String,
+        #[arg(long, default_value = "local")]
+        ns: String,
+    },
+    /// List memories with optional kind/status/scope filters
+    List {
+        #[arg(long, default_value = "local")]
+        ns: String,
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        scope: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
     },
 }
 
@@ -1012,7 +1063,7 @@ async fn main() {
         Some(Cmd::Memory { cmd }) => match cmd {
             MemCmd::Add { text, kind, ns } => {
                 let k = arh::arh_memory::Kind::parse(kind);
-                match h.mem.add(ns, k, text, arh::arh_memory::AddOpts::default()).await {
+                match h.mem.add(ns, k, text, arh::arh_memory::AddOpts { source: Some("user:explicit".into()), ..Default::default() }).await {
                     Ok(n) => println!("added {} [{}]: {}", n.id, n.kind.as_str(), n.text),
                     Err(e) => {
                         eprintln!("arh memory add: {e}");
@@ -1044,7 +1095,116 @@ async fn main() {
                     std::process::exit(1);
                 }
             },
+            MemCmd::Show { id } => match h.mem.get(id) {
+                Some(n) => println!(
+                    "{} [{}] {}\nstatus={} confidence={:.2} evidence={} scope={}{}\nsource={} created={} updated={}",
+                    n.id, n.kind.as_str(), n.text, n.status.as_str(), n.confidence, n.evidence_count,
+                    n.scope_type.as_str(), n.scope_id.as_deref().map(|s| format!("/{s}")).unwrap_or_default(),
+                    n.source.as_deref().unwrap_or("(unknown)"), n.created_at, n.updated_at
+                ),
+                None => {
+                    eprintln!("arh memory show: no memory `{id}`");
+                    std::process::exit(1);
+                }
+            },
+            MemCmd::Confirm { id } => {
+                if h.mem.get(id).is_none() {
+                    eprintln!("arh memory confirm: no memory `{id}`");
+                    std::process::exit(1);
+                }
+                let _ = h.mem.confirm(id);
+                println!("confirmed {id}");
+            }
+            MemCmd::Dispute { id } => {
+                if h.mem.get(id).is_none() {
+                    eprintln!("arh memory dispute: no memory `{id}`");
+                    std::process::exit(1);
+                }
+                let _ = h.mem.dispute(id);
+                println!("disputed {id}");
+            }
+            MemCmd::Correct { id, text, ns } => {
+                if h.mem.get(id).is_none() {
+                    eprintln!("arh memory correct: no memory `{id}`");
+                    std::process::exit(1);
+                }
+                match h.mem.correct(ns, id, text, arh::arh_memory::AddOpts::default()).await {
+                    Ok(n) => println!("corrected: {} superseded by {} [confirmed]: {}", id, n.id, n.text),
+                    Err(e) => {
+                        eprintln!("arh memory correct: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            MemCmd::List { ns, kind, status, scope, limit } => {
+                let k = kind.as_ref().map(|s| arh::arh_memory::Kind::parse(s));
+                let st = status.as_ref().map(|s| arh::arh_memory::MemStatus::parse(s));
+                let sc = scope.as_ref().map(|s| arh::arh_memory::ScopeType::parse(s));
+                match h.mem.query(ns, k, st, sc, *limit) {
+                    Ok(nodes) => {
+                        for n in nodes {
+                            println!("{} [{}] ({}, {}) {}", n.id, n.kind.as_str(), n.status.as_str(), n.scope_type.as_str(), n.text);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("arh memory list: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
         },
+        Some(Cmd::Learn { cmd }) => {
+            use arh::arh_harness::lessons::{LessonStore, Signal};
+            let mut ls = LessonStore::open(h.data_dir.join("lessons.json"));
+            match cmd {
+                LearnCmd::Add { text, source } => match ls.add(text, source) {
+                    Ok(l) => println!("candidate {} (confidence {:.2}): {}", l.id, l.confidence, l.text),
+                    Err(e) => {
+                        eprintln!("arh learn add: {e}");
+                        std::process::exit(1);
+                    }
+                },
+                LearnCmd::List => {
+                    if ls.list().is_empty() {
+                        println!("No lessons yet. Add one with `arh learn add \"Always ...\"`.");
+                    }
+                    for l in ls.list() {
+                        println!("{} [{:?}] conf={:.2} ev={} ({}) {}", l.id, l.status, l.confidence, l.evidence_count, l.source, l.text);
+                    }
+                }
+                LearnCmd::Confirm { id } => {
+                    if ls.signal(id, Signal::ExplicitConfirm).is_none() {
+                        eprintln!("arh learn confirm: no lesson `{id}`");
+                        std::process::exit(1);
+                    }
+                    println!("confirmed {id}");
+                }
+                LearnCmd::Reject { id } => {
+                    if ls.signal(id, Signal::ExplicitReject).is_none() {
+                        eprintln!("arh learn reject: no lesson `{id}`");
+                        std::process::exit(1);
+                    }
+                    println!("rejected {id}");
+                }
+                LearnCmd::Signal { id, kind } => match Signal::parse(kind) {
+                    Some(sig) => {
+                        if ls.signal(id, sig).is_none() {
+                            eprintln!("arh learn signal: no lesson `{id}`");
+                            std::process::exit(1);
+                        }
+                        println!("signaled {id} ({kind})");
+                    }
+                    None => {
+                        eprintln!("unknown signal `{kind}` — use confirm|reject|success|failure|reuse");
+                        std::process::exit(1);
+                    }
+                },
+                LearnCmd::Promote => {
+                    let n = ls.promote_to_memory(&h.mem, "local").await;
+                    println!("promoted {n} active lesson(s) into long-term memory");
+                }
+            }
+        }
         Some(Cmd::Providers { cmd }) => match cmd {
             None | Some(ProviderCmd::List) => {
                 let sel_p = h.rt.store.setting("selected_provider");

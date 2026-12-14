@@ -256,6 +256,23 @@ impl SqlStore {
         Ok(v)
     }
 
+    /// Per-(provider, model) rollup for capability profiles (spec v2 §2.2).
+    pub fn usage_by_model(&self, from_ms: i64, to_ms: i64) -> Result<Vec<Value>> {
+        let c = self.conn();
+        let mut st = c.prepare("SELECT provider, model, count(*), SUM(ok=0), CAST(AVG(ms) AS INTEGER), ROUND(SUM(cost_aed),4)
+            FROM usage WHERE at BETWEEN ?1 AND ?2 AND provider != '' GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 500").map_err(e)?;
+        let v = st.query_map(params![from_ms, to_ms], |r| {
+            let provider: Option<String> = r.get(0)?;
+            let model: Option<String> = r.get(1)?;
+            let calls: i64 = r.get(2)?;
+            let errors: i64 = r.get(3)?;
+            let avg_ms: Option<i64> = r.get(4)?;
+            let cost_aed: Option<f64> = r.get(5)?;
+            Ok(json!({"provider": provider, "model": model, "calls": calls, "errors": errors, "avg_ms": avg_ms, "cost_aed": cost_aed}))
+        }).map_err(e)?.filter_map(|r| r.ok()).collect();
+        Ok(v)
+    }
+
     // ------------------------------------------------ spans
     pub fn traces(&self, agent: Option<&str>, user: Option<&str>, job: Option<&str>, kind: Option<&str>, limit: u32) -> Result<Vec<Value>> {
         let c = self.conn();

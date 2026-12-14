@@ -49,10 +49,48 @@ impl Kind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum EdgeKind { Updates, Extends, Derives }
+pub enum EdgeKind { Updates, Extends, Derives, Supersedes, Contradicts, Prefers, Decided, Corrected }
 impl EdgeKind {
-    pub fn as_str(&self) -> &'static str { match self { EdgeKind::Updates => "updates", EdgeKind::Extends => "extends", EdgeKind::Derives => "derives" } }
-    pub fn parse(s: &str) -> EdgeKind { match s { "updates" => EdgeKind::Updates, "derives" => EdgeKind::Derives, _ => EdgeKind::Extends } }
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EdgeKind::Updates => "updates", EdgeKind::Extends => "extends", EdgeKind::Derives => "derives",
+            EdgeKind::Supersedes => "supersedes", EdgeKind::Contradicts => "contradicts", EdgeKind::Prefers => "prefers",
+            EdgeKind::Decided => "decided", EdgeKind::Corrected => "corrected",
+        }
+    }
+    pub fn parse(s: &str) -> EdgeKind {
+        match s {
+            "updates" => EdgeKind::Updates, "derives" => EdgeKind::Derives, "supersedes" => EdgeKind::Supersedes,
+            "contradicts" => EdgeKind::Contradicts, "prefers" => EdgeKind::Prefers, "decided" => EdgeKind::Decided,
+            "corrected" => EdgeKind::Corrected, _ => EdgeKind::Extends,
+        }
+    }
+}
+
+/// Lifecycle status of a memory record (redesign spec v2 §3.3/§3.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MemStatus { #[default] Inferred, Confirmed, Disputed, Superseded, Expired }
+impl MemStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self { MemStatus::Inferred => "inferred", MemStatus::Confirmed => "confirmed", MemStatus::Disputed => "disputed", MemStatus::Superseded => "superseded", MemStatus::Expired => "expired" }
+    }
+    pub fn parse(s: &str) -> MemStatus {
+        match s { "confirmed" => MemStatus::Confirmed, "disputed" => MemStatus::Disputed, "superseded" => MemStatus::Superseded, "expired" => MemStatus::Expired, _ => MemStatus::Inferred }
+    }
+}
+
+/// Explicit scope of a memory (spec v2 §3.1). `ns` remains the isolation key; scope is metadata + filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ScopeType { User, Workspace, #[default] Project, Session, Global }
+impl ScopeType {
+    pub fn as_str(&self) -> &'static str {
+        match self { ScopeType::User => "user", ScopeType::Workspace => "workspace", ScopeType::Project => "project", ScopeType::Session => "session", ScopeType::Global => "global" }
+    }
+    pub fn parse(s: &str) -> ScopeType {
+        match s { "user" => ScopeType::User, "workspace" => ScopeType::Workspace, "session" => ScopeType::Session, "global" => ScopeType::Global, _ => ScopeType::Project }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,7 +107,20 @@ pub struct Node {
     pub expires_at: Option<i64>,
     pub is_latest: bool,
     pub access_count: i64,
+    // Spec v2 §3.3 record contract — additive, old rows/JSON load with defaults.
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default = "default_evidence")]
+    pub evidence_count: i64,
+    #[serde(default)]
+    pub status: MemStatus,
+    #[serde(default)]
+    pub scope_type: ScopeType,
+    #[serde(default)]
+    pub scope_id: Option<String>,
 }
+
+fn default_evidence() -> i64 { 1 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
@@ -78,12 +129,25 @@ pub struct SearchHit {
     pub related: Vec<(String, EdgeKind, String)>, // (edge, kind, other node text)
 }
 
+/// A retrieved memory with a human-readable selection reason (spec v2 §3.4).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallHit {
+    pub node: Node,
+    pub score: f64,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AddOpts {
     pub importance: Option<f64>,
     pub significance: Option<f64>,
     pub confidence: Option<f64>,
     pub expires_at: Option<i64>,
+    /// Provenance, e.g. `user:explicit`, `dream:<episode-id>`, `task:<id>` (spec v2 §3.3).
+    pub source: Option<String>,
+    pub status: Option<MemStatus>,
+    pub scope_type: Option<ScopeType>,
+    pub scope_id: Option<String>,
 }
 
 pub fn now_ms() -> i64 {
@@ -281,6 +345,10 @@ pub(crate) trait Graph: Send + Sync {
     fn add_node(&self, n: &Node, emb: &Embedding) -> Result<()>;
     fn get(&self, id: &str) -> Option<Node>;
     fn set_not_latest(&self, id: &str);
+    fn set_status(&self, id: &str, status: MemStatus);
+    fn set_confidence(&self, id: &str, confidence: f64);
+    fn bump_evidence(&self, id: &str);
+    fn list_filtered(&self, ns: &str, kind: Option<Kind>, status: Option<MemStatus>, scope: Option<ScopeType>, limit: usize) -> Vec<Node>;
     fn relate(&self, src: &str, dst: &str, kind: EdgeKind);
     fn reinforce(&self, id: &str, amount: f64);
     fn live_nodes(&self, ns: &str, include_history: bool) -> Vec<(Node, Embedding)>;
@@ -387,9 +455,66 @@ impl MemoryEngine {
         let importance = opts.importance.unwrap_or(0.5);
         let significance = opts.significance.unwrap_or(if kind == Kind::Episode { 0.4 } else { 0.6 });
         let confidence = opts.confidence.unwrap_or(1.0);
-        let n = Node { id, ns: ns.into(), kind, text: text.into(), importance, confidence, significance, created_at: now, updated_at: now, expires_at: opts.expires_at, is_latest: true, access_count: 0 };
+        let n = Node {
+            id, ns: ns.into(), kind, text: text.into(), importance, confidence, significance,
+            created_at: now, updated_at: now, expires_at: opts.expires_at, is_latest: true, access_count: 0,
+            source: opts.source.clone(),
+            evidence_count: 1,
+            status: opts.status.unwrap_or(if opts.source.as_deref() == Some("user:explicit") { MemStatus::Confirmed } else { MemStatus::Inferred }),
+            scope_type: opts.scope_type.unwrap_or_default(),
+            scope_id: opts.scope_id.clone(),
+        };
         self.graph.add_node(&n, &emb)?;
         Ok(n)
+    }
+
+    /// User confirms a memory: status `confirmed`, confidence raised, evidence bumped (spec §4.3).
+    pub fn confirm(&self, id: &str) -> Result<()> {
+        self.graph.set_status(id, MemStatus::Confirmed);
+        self.graph.bump_evidence(id);
+        if let Some(n) = self.graph.get(id) {
+            self.graph.set_confidence(id, n.confidence.max(0.9));
+        }
+        Ok(())
+    }
+
+    /// User disputes a memory: status `disputed`, confidence halved; evidence kept for traceability.
+    pub fn dispute(&self, id: &str) -> Result<()> {
+        self.graph.set_status(id, MemStatus::Disputed);
+        if let Some(n) = self.graph.get(id) {
+            self.graph.set_confidence(id, n.confidence * 0.5);
+        }
+        Ok(())
+    }
+
+    /// Explicit correction outranks the old record: old superseded + `corrected`/`supersedes` edges,
+    /// new record `confirmed` with provenance (spec §3.5, §4.3). History is preserved.
+    pub async fn correct(&self, ns: &str, old_id: &str, new_text: &str, opts: AddOpts) -> Result<Node> {
+        let opts = AddOpts { source: Some(opts.source.unwrap_or_else(|| "user:explicit".into())), status: Some(MemStatus::Confirmed), ..opts };
+        let new = self.add(ns, Kind::Fact, new_text, opts).await?;
+        self.graph.set_not_latest(old_id);
+        self.graph.set_status(old_id, MemStatus::Superseded);
+        self.relate(&new.id, old_id, EdgeKind::Supersedes)?;
+        self.relate(&new.id, old_id, EdgeKind::Corrected)?;
+        Ok(new)
+    }
+
+    /// Mark two records as contradictory; the inferred one becomes disputed until resolved.
+    pub fn contradict(&self, a: &str, b: &str) -> Result<()> {
+        self.relate(a, b, EdgeKind::Contradicts)?;
+        for id in [a, b] {
+            if let Some(n) = self.graph.get(id) {
+                if n.status == MemStatus::Inferred {
+                    self.graph.set_status(id, MemStatus::Disputed);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Structured filter query (spec §3.4): exact scope/kind/status filters, newest first.
+    pub fn query(&self, ns: &str, kind: Option<Kind>, status: Option<MemStatus>, scope: Option<ScopeType>, limit: usize) -> Result<Vec<Node>> {
+        Ok(self.graph.list_filtered(ns, kind, status, scope, limit))
     }
 
     pub fn relate(&self, src: &str, dst: &str, kind: EdgeKind) -> Result<()> {
@@ -441,6 +566,35 @@ impl MemoryEngine {
 
     pub fn list(&self, ns: &str, kind: Option<Kind>, limit: usize) -> Result<Vec<Node>> {
         Ok(self.graph.list(ns, kind, limit))
+    }
+
+    /// Ranked memory packet with selection reasons, trimmed to a token budget (spec v2 §3.4).
+    /// Disputed records stay out until resolved; scope filters project-local from global.
+    pub async fn recall(&self, ns: &str, query: &str, budget_tokens: usize, scope: Option<ScopeType>) -> Result<Vec<RecallHit>> {
+        let hits = self.search(ns, query, 24, false).await?;
+        let mut out = Vec::new();
+        let mut used = 0usize;
+        for h in hits {
+            if let Some(s) = scope {
+                if h.node.scope_type != s { continue; }
+            }
+            if h.node.status == MemStatus::Disputed { continue; }
+            let base = if h.node.status == MemStatus::Confirmed {
+                "explicit/confirmed"
+            } else if h.related.iter().any(|(_, k, _)| *k == EdgeKind::Updates || *k == EdgeKind::Supersedes) {
+                "supersedes an older record"
+            } else if h.score > 0.5 {
+                "semantic + keyword match"
+            } else {
+                "related memory"
+            };
+            let cost = h.node.text.chars().count() / 4 + 8;
+            if used + cost > budget_tokens { continue; }
+            used += cost;
+            let reason = format!("{} · {}", h.node.scope_type.as_str(), base);
+            out.push(RecallHit { node: h.node, score: h.score, reason });
+        }
+        Ok(out)
     }
 
     /// Always-on user profile: static facts + a dynamic summary of top memories.
@@ -539,6 +693,139 @@ mod tests {
         e.add("other", Kind::Fact, "Other person fact", AddOpts::default()).await.unwrap();
         let hits = e.search("other", "Raj secret", 5, false).await.unwrap();
         assert!(!hits.iter().any(|h| h.node.text.contains("Raj secret")), "namespaces isolated");
+    }
+
+    #[tokio::test]
+    async fn provenance_status_and_confidence_lifecycle() {
+        let e = eng();
+        let n = e.add("raj", Kind::Fact, "Raj deploys on Fridays", AddOpts {
+            source: Some("dream:ep1".into()), confidence: Some(0.5), ..Default::default()
+        }).await.unwrap();
+        assert_eq!(n.status, MemStatus::Inferred);
+        assert_eq!(n.source.as_deref(), Some("dream:ep1"));
+        e.confirm(&n.id).unwrap();
+        let c = e.get(&n.id).unwrap();
+        assert_eq!(c.status, MemStatus::Confirmed);
+        assert!(c.confidence >= 0.9 && c.evidence_count == 2);
+        e.dispute(&n.id).unwrap();
+        let d = e.get(&n.id).unwrap();
+        assert_eq!(d.status, MemStatus::Disputed);
+        assert!(d.confidence < 0.5);
+        // Explicit user statements start confirmed.
+        let u = e.add("raj", Kind::Preference, "short answers", AddOpts { source: Some("user:explicit".into()), ..Default::default() }).await.unwrap();
+        assert_eq!(u.status, MemStatus::Confirmed);
+    }
+
+    #[tokio::test]
+    async fn explicit_correction_overrides_inferred_and_is_traceable() {
+        let e = eng();
+        let old = e.add("raj", Kind::Preference, "Raj likes long detailed answers", AddOpts { source: Some("dream:ep2".into()), ..Default::default() }).await.unwrap();
+        let new = e.correct("raj", &old.id, "Raj prefers short crisp answers", AddOpts::default()).await.unwrap();
+        assert_eq!(new.status, MemStatus::Confirmed);
+        let o = e.get(&old.id).unwrap();
+        assert_eq!(o.status, MemStatus::Superseded);
+        let hits = e.search("raj", "answer length preference", 5, false).await.unwrap();
+        assert!(hits.iter().any(|h| h.node.id == new.id));
+        assert!(!hits.iter().any(|h| h.node.id == old.id));
+        let top = hits.iter().find(|h| h.node.id == new.id).unwrap();
+        assert!(top.related.iter().any(|(_, k, _)| *k == EdgeKind::Supersedes || *k == EdgeKind::Corrected));
+        let hist = e.search("raj", "answer length preference", 10, true).await.unwrap();
+        assert!(hist.iter().any(|h| h.node.id == old.id), "correction history retained");
+    }
+
+    #[tokio::test]
+    async fn contradiction_marks_inferred_disputed_and_stays_traceable() {
+        let e = eng();
+        let a = e.add("raj", Kind::Fact, "Raj works remotely", AddOpts::default()).await.unwrap();
+        let b = e.add("raj", Kind::Fact, "Raj works from the office daily", AddOpts { source: Some("user:explicit".into()), ..Default::default() }).await.unwrap();
+        e.contradict(&a.id, &b.id).unwrap();
+        assert_eq!(e.get(&a.id).unwrap().status, MemStatus::Disputed);
+        assert_eq!(e.get(&b.id).unwrap().status, MemStatus::Confirmed, "explicit side untouched");
+        let hits = e.search("raj", "where Raj works", 10, true).await.unwrap();
+        let ha = hits.iter().find(|h| h.node.id == a.id).unwrap();
+        assert!(ha.related.iter().any(|(_, k, _)| *k == EdgeKind::Contradicts));
+        // Disputed records stay out of budgeted recall until resolved.
+        let rec = e.recall("raj", "where Raj works", 500, None).await.unwrap();
+        assert!(!rec.iter().any(|r| r.node.id == a.id));
+    }
+
+    #[tokio::test]
+    async fn scope_filters_keep_project_local_out_of_global() {
+        let e = eng();
+        e.add("proj", Kind::Fact, "project uses SQLite", AddOpts { scope_type: Some(ScopeType::Project), scope_id: Some("arh".into()), ..Default::default() }).await.unwrap();
+        e.add("proj", Kind::Fact, "user is Raj", AddOpts { scope_type: Some(ScopeType::User), ..Default::default() }).await.unwrap();
+        let proj = e.query("proj", None, None, Some(ScopeType::Project), 10).unwrap();
+        assert_eq!(proj.len(), 1);
+        assert!(proj[0].text.contains("SQLite"));
+        let user = e.query("proj", None, None, Some(ScopeType::User), 10).unwrap();
+        assert_eq!(user.len(), 1);
+        // Namespace isolation still holds across projects.
+        assert!(e.query("other", None, None, None, 10).unwrap().is_empty());
+        let rec = e.recall("proj", "SQLite user", 500, Some(ScopeType::Project)).await.unwrap();
+        assert!(rec.iter().all(|r| r.node.scope_type == ScopeType::Project));
+    }
+
+    #[tokio::test]
+    async fn recall_respects_token_budget_and_gives_reasons() {
+        let e = eng();
+        for i in 0..10 {
+            e.add("raj", Kind::Fact, &format!("Raj fact number {i} about the payments platform architecture"), AddOpts::default()).await.unwrap();
+        }
+        let full = e.recall("raj", "payments platform", 10_000, None).await.unwrap();
+        let tiny = e.recall("raj", "payments platform", 30, None).await.unwrap();
+        assert!(!full.is_empty());
+        assert!(tiny.len() < full.len(), "budget trims the packet");
+        let cost: usize = tiny.iter().map(|r| r.node.text.chars().count() / 4 + 8).sum();
+        assert!(cost <= 30);
+        assert!(tiny.iter().all(|r| !r.reason.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn deletion_cleans_graph_edges() {
+        let e = eng();
+        let a = e.add("raj", Kind::Fact, "anchor fact", AddOpts::default()).await.unwrap();
+        let b = e.add("raj", Kind::Fact, "linked fact", AddOpts::default()).await.unwrap();
+        e.relate(&a.id, &b.id, EdgeKind::Extends).unwrap();
+        let before = e.stats("raj").unwrap()["edges"].as_i64().unwrap();
+        e.forget(&a.id).unwrap();
+        let after = e.stats("raj").unwrap()["edges"].as_i64().unwrap();
+        assert!(after < before, "edge removed with node");
+        assert!(e.get(&a.id).is_none());
+        assert!(e.get(&b.id).unwrap().text.contains("linked"));
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn old_schema_db_migrates_with_defaults() {
+        let dir = std::env::temp_dir().join(format!("arh_mem_mig_{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("memory.db");
+        {
+            let c = rusqlite::Connection::open(&db).unwrap();
+            c.execute_batch(
+                "CREATE TABLE node (id TEXT PRIMARY KEY, ns TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+                    importance REAL DEFAULT 0.5, confidence REAL DEFAULT 1.0, significance REAL DEFAULT 0.5,
+                    created_at INTEGER, updated_at INTEGER, expires_at INTEGER,
+                    is_latest INTEGER DEFAULT 1, access_count INTEGER DEFAULT 0, emb BLOB);
+                 CREATE VIRTUAL TABLE node_fts USING fts5(id UNINDEXED, text);
+                 CREATE TABLE edge (src TEXT, dst TEXT, kind TEXT, created_at INTEGER, PRIMARY KEY(src,dst,kind));
+                 CREATE TABLE profile (ns TEXT PRIMARY KEY, static_json TEXT, dynamic_text TEXT, updated_at INTEGER);
+                 INSERT INTO node (id,ns,kind,text,created_at,updated_at,is_latest) VALUES ('old1','raj','fact','legacy fact',1,1,1);
+                 INSERT INTO node (id,ns,kind,text,created_at,updated_at,is_latest) VALUES ('old2','raj','fact','superseded legacy',1,1,0);
+                 INSERT INTO node_fts (id,text) VALUES ('old1','legacy fact'),('old2','superseded legacy');",
+            ).unwrap();
+        }
+        let e = MemoryEngine::open(&db).unwrap();
+        let n = e.get("old1").unwrap();
+        assert_eq!(n.status, MemStatus::Inferred);
+        assert_eq!(n.evidence_count, 1);
+        assert_eq!(n.scope_type, ScopeType::Project);
+        assert_eq!(e.get("old2").unwrap().status, MemStatus::Superseded, "backfill from is_latest");
+        let hits = e.search("raj", "legacy", 5, false).await.unwrap();
+        assert!(hits.iter().any(|h| h.node.id == "old1"));
+        e.confirm("old1").unwrap();
+        assert_eq!(e.get("old1").unwrap().status, MemStatus::Confirmed);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Embedder that is "offline" until switched on, to test tagging and re-embedding.

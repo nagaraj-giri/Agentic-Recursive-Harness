@@ -80,16 +80,42 @@ pub struct TaskGraph {
     pub project: String,
     #[serde(default)]
     pub tasks: Vec<TaskItem>,
+    // Execution checkpoint (redesign spec v2 §2.1 Layer D / §6.4) — additive, old files load unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constraints: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verification_evidence: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at_ms: Option<i64>,
 }
 
 impl TaskGraph {
     pub fn storage_path(workdir: &Path) -> PathBuf {
-        workdir.join(".arh").join("tasks.json")
+        Self::storage_path_for(workdir, None)
+    }
+
+    /// Session-scoped board: `.arh/tasks-<session>.json`; shared `.arh/tasks.json` when unscoped.
+    pub fn storage_path_for(workdir: &Path, session: Option<&str>) -> PathBuf {
+        match session.filter(|s| !s.is_empty()) {
+            Some(s) => workdir.join(".arh").join(format!("tasks-{s}.json")),
+            None => workdir.join(".arh").join("tasks.json"),
+        }
     }
 
     /// Load `.arh/tasks.json` from `workdir`, returning an empty graph if not yet created.
     pub fn load(workdir: &Path) -> Self {
-        let p = Self::storage_path(workdir);
+        Self::load_for(workdir, None)
+    }
+
+    /// Load a session-scoped board (see `storage_path_for`).
+    pub fn load_for(workdir: &Path, session: Option<&str>) -> Self {
+        let p = Self::storage_path_for(workdir, session);
         std::fs::read_to_string(&p)
             .ok()
             .and_then(|s| serde_json::from_str::<TaskGraph>(&s).ok())
@@ -99,13 +125,18 @@ impl TaskGraph {
                     .and_then(|n| n.to_str())
                     .unwrap_or("workspace")
                     .to_string(),
-                tasks: vec![],
+                ..Default::default()
             })
     }
 
     /// Persist atomically to `<workdir>/.arh/tasks.json`.
     pub fn save(&self, workdir: &Path) -> std::io::Result<PathBuf> {
-        let p = Self::storage_path(workdir);
+        self.save_for(workdir, None)
+    }
+
+    /// Persist a session-scoped board atomically (see `storage_path_for`).
+    pub fn save_for(&self, workdir: &Path, session: Option<&str>) -> std::io::Result<PathBuf> {
+        let p = Self::storage_path_for(workdir, session);
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -315,6 +346,33 @@ fn workdir_of(cx: &Ctx) -> Result<PathBuf> {
         .ok_or_else(|| Error::Invalid("no workdir configured".into()))
 }
 
+/// TUI tabs scope their board via `principal.job_id = "tab-N"`; other clients share `tasks.json`.
+fn session_of(cx: &Ctx) -> Option<String> {
+    cx.principal
+        .job_id
+        .as_deref()
+        .filter(|j| j.starts_with("tab-"))
+        .map(str::to_string)
+}
+
+/// Persist an execution checkpoint before context pruning (spec v2 §6.4) so resumed work can
+/// reconstruct objective, evidence and next action. Best-effort: never fails the tool loop.
+pub fn checkpoint(cx: &Ctx, objective: Option<&str>, evidence: &[String], next_action: Option<&str>) {
+    let Ok(wd) = workdir_of(cx) else { return };
+    let sess = session_of(cx);
+    let mut g = TaskGraph::load_for(&wd, sess.as_deref());
+    if let Some(o) = objective.filter(|o| !o.trim().is_empty()) {
+        g.objective = Some(o.chars().take(500).collect());
+    }
+    if !evidence.is_empty() {
+        let start = evidence.len().saturating_sub(10);
+        g.verification_evidence = evidence[start..].to_vec();
+    }
+    g.next_action = next_action.map(|s| s.chars().take(500).collect());
+    g.updated_at_ms = Some(crate::osar_core::now_ms());
+    let _ = g.save_for(&wd, sess.as_deref());
+}
+
 /// Register Task Master DAG tools (`task.list`, `task.next`, `task.add`, `task.set_status`, `task.expand`)
 /// onto OSAR's `ToolGateway` so they are available to `arh-cli`, `Musaid Coworker`, and MCP clients.
 pub fn register_task_tools(rt: &Arc<Runtime>) {
@@ -330,7 +388,8 @@ pub fn register_task_tools(rt: &Arc<Runtime>) {
         Risk::Read,
         |a: Value, cx: Ctx| async move {
             let wd = workdir_of(&cx)?;
-            let g = TaskGraph::load(&wd);
+            let sess = session_of(&cx);
+            let g = TaskGraph::load_for(&wd, sess.as_deref());
             let filter = a["status"].as_str().map(TaskStatus::parse);
             let items: Vec<Value> = g
                 .tasks
@@ -363,7 +422,8 @@ pub fn register_task_tools(rt: &Arc<Runtime>) {
         Risk::Read,
         |_a: Value, cx: Ctx| async move {
             let wd = workdir_of(&cx)?;
-            let g = TaskGraph::load(&wd);
+            let sess = session_of(&cx);
+            let g = TaskGraph::load_for(&wd, sess.as_deref());
             let (done, total) = g.progress();
             match g.next_unblocked() {
                 Some(t) => Ok(ToolResult::ok(
@@ -396,7 +456,8 @@ pub fn register_task_tools(rt: &Arc<Runtime>) {
         Risk::Write,
         |a: Value, cx: Ctx| async move {
             let wd = workdir_of(&cx)?;
-            let mut g = TaskGraph::load(&wd);
+            let sess = session_of(&cx);
+            let mut g = TaskGraph::load_for(&wd, sess.as_deref());
             let title = a["title"].as_str().unwrap_or("").trim().to_string();
             if title.is_empty() {
                 return Ok(ToolResult::fail("title is required"));
@@ -420,7 +481,7 @@ pub fn register_task_tools(rt: &Arc<Runtime>) {
             };
             match g.add_task(item) {
                 Ok(created) => {
-                    g.save(&wd)?;
+                    g.save_for(&wd, sess.as_deref())?;
                     Ok(ToolResult::ok(
                         json!({"task": created}),
                         format!("added task {}: {}", created.id, created.title),
@@ -445,12 +506,13 @@ pub fn register_task_tools(rt: &Arc<Runtime>) {
         Risk::Write,
         |a: Value, cx: Ctx| async move {
             let wd = workdir_of(&cx)?;
-            let mut g = TaskGraph::load(&wd);
+            let sess = session_of(&cx);
+            let mut g = TaskGraph::load_for(&wd, sess.as_deref());
             let id = a["id"].as_str().unwrap_or("");
             let st = TaskStatus::parse(a["status"].as_str().unwrap_or("pending"));
             match g.set_status(id, st).cloned() {
                 Ok(updated) => {
-                    g.save(&wd)?;
+                    g.save_for(&wd, sess.as_deref())?;
                     Ok(ToolResult::ok(
                         json!({"task": updated}),
                         format!("task {} -> {}", updated.id, updated.status.as_str()),
@@ -475,7 +537,8 @@ pub fn register_task_tools(rt: &Arc<Runtime>) {
         Risk::Write,
         |a: Value, cx: Ctx| async move {
             let wd = workdir_of(&cx)?;
-            let mut g = TaskGraph::load(&wd);
+            let sess = session_of(&cx);
+            let mut g = TaskGraph::load_for(&wd, sess.as_deref());
             let id = a["id"].as_str().unwrap_or("");
             let titles: Vec<String> = a["subtasks"]
                 .as_array()
@@ -483,7 +546,7 @@ pub fn register_task_tools(rt: &Arc<Runtime>) {
                 .unwrap_or_default();
             match g.expand_task(id, titles).cloned() {
                 Ok(updated) => {
-                    g.save(&wd)?;
+                    g.save_for(&wd, sess.as_deref())?;
                     Ok(ToolResult::ok(
                         json!({"task": updated}),
                         format!("expanded {} ({} subtasks)", updated.id, updated.subtasks.len()),
@@ -563,6 +626,71 @@ mod tests {
 
         let Outcome::Done { result: re } = rt.tools.call(&ag, "task.expand", json!({"id": "T2", "subtasks": ["Hero", "Menu"]}), &cx).await.unwrap() else { panic!() };
         assert_eq!(re.output["task"]["subtasks"].as_array().unwrap().len(), 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn task_tools_are_scoped_per_session_job() {
+        let dir = std::env::temp_dir().join(format!("arh_tasks_sess_{}", crate::osar_core::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = Runtime::builder()
+            .data_dir(dir.join(".data"))
+            .autodetect(false)
+            .background(false)
+            .build()
+            .await
+            .unwrap();
+        register_task_tools(&rt);
+
+        let ag = Agent { id: "a".into(), name: "A".into(), tools: vec!["*".into()], ..Default::default() };
+        let mut p1 = Principal::user("test");
+        p1.job_id = Some("tab-1".into());
+        let mut p2 = Principal::user("test");
+        p2.job_id = Some("tab-2".into());
+        let cx1 = Ctx { principal: p1, workdir: Some(dir.clone()), ..Default::default() };
+        let cx2 = Ctx { principal: p2, workdir: Some(dir.clone()), ..Default::default() };
+
+        let Outcome::Done { result } = rt.tools.call(&ag, "task.add", json!({"title": "Session one work"}), &cx1).await.unwrap() else { panic!() };
+        assert!(result.ok);
+
+        // Session 2 must not see session 1's board, and the shared file stays untouched.
+        let Outcome::Done { result } = rt.tools.call(&ag, "task.list", json!({}), &cx2).await.unwrap() else { panic!() };
+        assert_eq!(result.output["total"], 0);
+        assert!(TaskGraph::load(&dir).tasks.is_empty());
+        assert_eq!(TaskGraph::load_for(&dir, Some("tab-1")).tasks.len(), 1);
+        assert!(TaskGraph::storage_path_for(&dir, Some("tab-1")).ends_with("tasks-tab-1.json"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checkpoint_roundtrips_and_old_files_still_load() {
+        let dir = std::env::temp_dir().join(format!("arh_ckpt_{}", crate::osar_core::now_ms()));
+        std::fs::create_dir_all(dir.join(".arh")).unwrap();
+
+        // Pre-checkpoint file format must load unchanged (backwards compatibility).
+        let old = r#"{"project":"p","tasks":[{"id":"T1","title":"x"}]}"#;
+        std::fs::write(TaskGraph::storage_path(&dir), old).unwrap();
+        let g = TaskGraph::load(&dir);
+        assert_eq!(g.tasks.len(), 1);
+        assert!(g.objective.is_none() && g.verification_evidence.is_empty());
+
+        let mut p = Principal::user("test");
+        p.job_id = Some("tab-9".into());
+        let cx = Ctx { principal: p, workdir: Some(dir.clone()), ..Default::default() };
+        let evidence: Vec<String> = (0..15).map(|i| format!("cmd{i}")).collect();
+        checkpoint(&cx, Some("ship the feature"), &evidence, Some("run tests next"));
+
+        // Checkpoint lands on the session board, not the shared file.
+        let shared = TaskGraph::load(&dir);
+        assert!(shared.objective.is_none());
+        let resumed = TaskGraph::load_for(&dir, Some("tab-9"));
+        assert_eq!(resumed.objective.as_deref(), Some("ship the feature"));
+        assert_eq!(resumed.next_action.as_deref(), Some("run tests next"));
+        assert_eq!(resumed.verification_evidence.len(), 10, "evidence keeps the last 10");
+        assert_eq!(resumed.verification_evidence[0], "cmd5");
+        assert!(resumed.updated_at_ms.is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

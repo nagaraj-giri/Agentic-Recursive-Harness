@@ -155,6 +155,7 @@ impl Store {
     fwd!(spend_aed(col: &str, val: &str, since_ms: i64) -> f64);
     fwd!(calls_since(agent: &str, since_ms: i64) -> u32);
     fwd!(usage_by(group: &str, from_ms: i64, to_ms: i64) -> Result<Vec<Value>>);
+    fwd!(usage_by_model(from_ms: i64, to_ms: i64) -> Result<Vec<Value>>);
 
     // ------------------------------------------------ spans
     fwd!(traces(agent: Option<&str>, user: Option<&str>, job: Option<&str>, kind: Option<&str>, limit: u32) -> Result<Vec<Value>>);

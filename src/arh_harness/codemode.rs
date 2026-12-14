@@ -168,7 +168,7 @@ pub fn register_memory_tools(rt: &Arc<Runtime>, mem: Arc<crate::arh_memory::Memo
                 }
                 let ns = a["namespace"].as_str().unwrap_or("local");
                 let kind = crate::arh_memory::Kind::parse(a["kind"].as_str().unwrap_or("fact"));
-                match mem.add(ns, kind, text, crate::arh_memory::AddOpts::default()).await {
+                match mem.add(ns, kind, text, crate::arh_memory::AddOpts { source: Some("agent:remember".into()), ..Default::default() }).await {
                     Ok(n) => Ok(ToolResult::ok(json!({"id": n.id, "kind": n.kind.as_str(), "ns": n.ns}), format!("remembered {}", n.id))),
                     Err(e) => Ok(ToolResult::fail(e.to_string())),
                 }
