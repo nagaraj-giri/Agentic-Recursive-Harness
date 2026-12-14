@@ -1,7 +1,7 @@
 //! # render — Pure-Rust Rich Terminal Renderer (inspired by `NahumLitvin/prismantis` & `OpenSource03/harnss`)
 //!
 //! Renders:
-//! - Pixel-art **ARH block-letter mark** in crisp Unicode half-blocks (`▀▄█`)
+//! - Pixel-art **Musaid robot-bubble mascot** in crisp Unicode half-blocks (`▀▄█`)
 //! - Styled Markdown headings, bold/code inline spans, bullet lists, blockquotes
 //! - Aligned Unicode box-drawing GFM tables (`┌─┬─┐`, `├─┼─┤`, `└─┴─┘`)
 //! - Syntax-highlighted fenced code blocks (`╭─ rust ───`)
@@ -11,27 +11,28 @@ use crate::theme::ThemePalette;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-/// Render the ARH block-letter mark in crisp dual-color terminal half-blocks (`?` with
-/// fg=top pixel, bg=bottom pixel): white `ARH` letters over an accent underline.
-pub fn arh_logo_lines(theme: &ThemePalette) -> Vec<Line<'static>> {
-    // 19x16 pixel bitmap ('.'=bg, 'W'=fg, 'P'=accent).
+/// Render the iconic Musaid pixel-art robot-bubble mascot in crisp dual-color terminal
+/// half-blocks (`▀` with fg=top pixel, bg=bottom pixel) so the coral-pink visor, white round
+/// eyes, ear-pods, antenna bulb, smile, and chat-bubble tail render cleanly with zero black gaps.
+pub fn musaid_mascot_lines(theme: &ThemePalette) -> Vec<Line<'static>> {
+    // 19x16 pixel bitmap traced from official Musaid logo-mark.png ('.'=bg, 'W'=fg, 'P'=accent).
     const GRID: [&str; 16] = [
-        "...................",
-        "...................",
-        "..WWW..WWWW..W...W.",
-        ".W...W.W...W.W...W.",
-        ".W...W.W...W.W...W.",
-        ".W...W.W...W.W...W.",
-        ".WWWWW.WWWW..WWWWW.",
-        ".W...W.W.W...W...W.",
-        ".W...W.W..W..W...W.",
-        ".W...W.W..W..W...W.",
-        ".W...W.W...W.W...W.",
-        ".W...W.W...W.W...W.",
-        "...................",
-        ".PPPPPPPPPPPPPPPPP.",
-        "...................",
-        "...................",
+        "........WWW........",
+        "........WWW........",
+        ".........W.........",
+        "......WWWWWWW......",
+        "....WWWWWWWWWWW....",
+        "...WWWWWWWWWWWWW...",
+        ".W.WWPPPPPPPPPWW.W.",
+        ".W.WWPWWPPPWWPWW.W.",
+        ".W.WWPWWPPPWWPWW.W.",
+        ".W.WWPPPPPPPPPWW.W.",
+        "...WWWWWWWWWWWWW...",
+        "....WWWPPPPPWWW....",
+        ".....WWWPPPWWW.....",
+        "......WWWWWWW......",
+        ".......WWWW........",
+        ".......WW..........",
     ];
 
     let pixel_color = |ch: u8| match ch {
@@ -60,11 +61,11 @@ pub fn arh_logo_lines(theme: &ThemePalette) -> Vec<Line<'static>> {
     }
 
     out.push(Line::from(Span::styled(
-        "         ARH",
+        "        Musaid",
         Style::default().fg(theme.fg.color()).add_modifier(Modifier::BOLD),
     )));
     out.push(Line::from(Span::styled(
-        "  Recursive Harness",
+        "   Your AI Co-worker",
         Style::default().fg(theme.accent.color()),
     )));
     out.push(Line::from(Span::styled(
@@ -595,6 +596,6 @@ mod tests {
         assert!(flat.contains("╭─ rust"), "expected Rust code block header");
         assert!(flat.contains("diff: patch"), "expected inline diff card");
         assert!(flat.contains("[ OSAR Runtime ] ──▶ [ ARH Harness ] ──▶ [ Tasks DAG + Views ]"), "expected horizontal Mermaid chain");
-        assert_eq!(arh_logo_lines(theme).len(), 11);
+        assert_eq!(musaid_mascot_lines(theme).len(), 11);
     }
 }

@@ -3,7 +3,7 @@
 //! Combines the cleanest ergonomics of **Claude Code**, **OpenCode**, **DeepSeek Harness**,
 //! **Qwen Code**, **harnss**, **prismantis**, **claude-skins**, and **claude-task-master**:
 //!
-//! - **Minimal Default View (`LayoutMode::Minimal`)**: pixel-art ARH mark + `ARH / Recursive Harness`
+//! - **Minimal Default View (`LayoutMode::Minimal`)**: pixel-art Musaid mascot + `Musaid / Your AI Co-worker`
 //!   + 4 Workspace View modes (`Live` · `Table` · `Board` · `Gallery`, `Alt+1..4` / `/view`),
 //!   borderless `Needs input` / `Recent` landing, horizontal-rule composer with coral-pink left bar
 //!   and `FreeHand` badge strip, zero sidebars by default.
@@ -747,6 +747,8 @@ struct TuiApp {
     editor: InputBuffer,
     prompt_history: Vec<String>,
     prompt_hist_idx: Option<usize>,
+    /// Highlighted row in the Recent chats list (landing / Table / Board / Gallery).
+    recent_sel: Option<usize>,
     slash_cursor: usize,
     at_file_cursor: usize,
     workspace_files: Vec<(String, usize)>,
@@ -838,6 +840,7 @@ impl TuiApp {
             editor: InputBuffer::default(),
             prompt_history: vec![],
             prompt_hist_idx: None,
+            recent_sel: None,
             slash_cursor: 0,
             at_file_cursor: 0,
             workspace_files,
@@ -956,11 +959,113 @@ impl TuiApp {
             tab.model = snap.model;
             tab.history = snap.history;
             tab.feed = snap.feed;
+            tab.session_tag = snap.tag.clone();
             tab.meter.ctx_tokens = estimate_tokens(&tab.history);
         }
         self.view = WorkspaceView::Live;
         let n = self.tab().history.len();
         self.push_system(format!("Resumed session `{}` ({n} messages) in a new tab.", snap.tag));
+    }
+
+    /// How many recent chats every view lists (and the selection can reach).
+    const RECENT_N: usize = 8;
+
+    /// The Recent chats list is on screen (landing, or a non-Live view) and the composer is empty.
+    fn recent_pickable(&self) -> bool {
+        !self.tab().busy && self.editor.is_empty() && (self.view != WorkspaceView::Live || self.tab().feed.is_empty())
+    }
+
+    /// Open a recent chat to read and continue it: in this tab while it is still empty, else in a new tab.
+    fn open_recent(&mut self, idx: usize) {
+        self.recent_sel = None;
+        let Some(snap) = self.sessions_cached().into_iter().take(Self::RECENT_N).nth(idx) else {
+            return;
+        };
+        // An untouched tab (landing screen: empty feed, only the system prompt in history) is reused.
+        if !self.tab().feed.is_empty() || self.tab().busy {
+            self.resume_session_new_tab(snap);
+            return;
+        }
+        let tag = snap.tag.clone();
+        {
+            let tab = self.tab_mut();
+            tab.title = snap.tag.clone();
+            tab.session_tag = snap.tag.clone();
+            tab.provider = snap.provider;
+            tab.model = snap.model;
+            tab.history = snap.history;
+            tab.feed = snap.feed;
+            tab.scroll_from_bottom = 0;
+            tab.meter.ctx_tokens = estimate_tokens(&tab.history);
+        }
+        self.view = WorkspaceView::Live;
+        self.refresh_system_message("");
+        let n = self.tab().history.len();
+        self.push_system(format!("Opened `{tag}` ({n} messages). Type below to continue this chat."));
+    }
+
+    /// Marker + tag style for a Recent row (highlighted when selected).
+    fn recent_marker(&self, i: usize) -> (Span<'static>, Style) {
+        if self.recent_sel == Some(i) {
+            (
+                Span::styled("  ▸ ", Style::default().fg(self.theme.accent.color()).add_modifier(Modifier::BOLD)),
+                Style::default().fg(self.theme.accent_fg.color()).bg(self.theme.accent.color()).add_modifier(Modifier::BOLD),
+            )
+        } else {
+            (
+                Span::styled("  · ", Style::default().fg(self.theme.muted.color())),
+                Style::default().fg(self.theme.fg.color()).add_modifier(Modifier::BOLD),
+            )
+        }
+    }
+
+    /// Hint under every Recent list.
+    fn recent_hint(&self) -> Line<'static> {
+        let t = if self.recent_sel.is_some() {
+            "    ↑↓ move · Enter open & continue · Esc back to typing"
+        } else {
+            "    ↓ select a chat · Enter open · Ctrl+← all chats"
+        };
+        Line::from(Span::styled(t, Style::default().fg(self.theme.muted.color())))
+    }
+
+    /// Recent chats as table rows (Table view, and Board column), with selection highlight.
+    fn recent_rows(&mut self, width: usize) -> Vec<Line<'static>> {
+        let sessions = self.sessions_cached();
+        let mut lines = vec![Line::from(Span::styled(
+            "  Recent chats",
+            Style::default().fg(self.theme.muted.color()).add_modifier(Modifier::BOLD),
+        ))];
+        if sessions.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "    No chats yet. They save automatically after every reply.",
+                Style::default().fg(self.theme.muted.color()),
+            )));
+            return lines;
+        }
+        for (i, s) in sessions.iter().take(Self::RECENT_N).enumerate() {
+            let preview = s
+                .feed
+                .iter()
+                .rev()
+                .find_map(|e| match e {
+                    FeedEntry::User(u) => Some(u.replace('\n', " ")),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let meta = format!("{} msgs · {}", s.history.len(), format_age(s.saved_at_ms));
+            let room = width.saturating_sub(4 + 21 + meta.chars().count() + 3);
+            let (marker, tag_style) = self.recent_marker(i);
+            lines.push(Line::from(vec![
+                marker,
+                Span::styled(format!("{:<20}", s.tag.chars().take(20).collect::<String>()), tag_style),
+                Span::raw(" "),
+                Span::styled(preview.chars().take(room).collect::<String>(), Style::default().fg(self.theme.muted.color())),
+                Span::styled(format!("  {meta}"), Style::default().fg(self.theme.border.color())),
+            ]));
+        }
+        lines.push(self.recent_hint());
+        lines
     }
 
     fn current_agent(&self) -> (Agent, bool) {
@@ -2993,6 +3098,7 @@ impl TuiApp {
                     tab.model = snap.model;
                     tab.history = snap.history;
                     tab.feed = snap.feed;
+                    tab.session_tag = tag.to_string();
                     tab.meter.ctx_tokens = estimate_tokens(&tab.history);
                 }
                 self.view = WorkspaceView::Live;
@@ -3493,6 +3599,48 @@ impl TuiApp {
                 _ => {}
             }
             return;
+        }
+
+        // Recent chats (landing / Table / Board / Gallery): Down enters the list, Enter opens & continues.
+        if !self.skin_picker_open
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT)
+        {
+            if let Some(sel) = self.recent_sel {
+                if !self.recent_pickable() {
+                    self.recent_sel = None;
+                } else {
+                    let n = self.sessions_cached().len().min(Self::RECENT_N);
+                    match key.code {
+                        KeyCode::Up => {
+                            self.recent_sel = sel.checked_sub(1);
+                            return;
+                        }
+                        KeyCode::Down => {
+                            if sel + 1 < n {
+                                self.recent_sel = Some(sel + 1);
+                            }
+                            return;
+                        }
+                        KeyCode::Enter => {
+                            self.open_recent(sel);
+                            return;
+                        }
+                        KeyCode::Esc => {
+                            self.recent_sel = None;
+                            return;
+                        }
+                        _ => self.recent_sel = None,
+                    }
+                }
+            } else if key.code == KeyCode::Down
+                && self.prompt_hist_idx.is_none()
+                && self.recent_pickable()
+                && !self.sessions_cached().is_empty()
+            {
+                self.recent_sel = Some(0);
+                return;
+            }
         }
 
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -4156,7 +4304,7 @@ impl TuiApp {
         );
     }
 
-    /// Sketch-faithful Minimal hero: ARH mark + `ARH` + `Recursive Harness` + hairline +
+    /// Sketch-faithful Minimal hero: Musaid mascot + `Musaid` + `Your AI Co-worker` + hairline +
     /// 4 Workspace View icons (`≡` `⊞` `▤` `▦`) on left; `Agentic Recursive Harness v0.1.0` &
     /// active runtime line on right. Zero extra quick-action chips.
     fn render_hero(&mut self, f: &mut Frame, area: Rect) {
@@ -4165,8 +4313,8 @@ impl TuiApp {
             .constraints([Constraint::Length(24), Constraint::Min(30)])
             .split(area);
 
-        // Left: ARH pixel mark + branding + 4 CP437-safe view icons directly below hairline
-        let mut left_lines = render::arh_logo_lines(&self.theme);
+        // Left: Musaid pixel mascot + branding + 4 CP437-safe view icons directly below hairline
+        let mut left_lines = render::musaid_mascot_lines(&self.theme);
         let view_icons = [
             (WorkspaceView::Live, "≡"),
             (WorkspaceView::Table, "╬"),
@@ -4649,7 +4797,7 @@ impl TuiApp {
         )));
         let sessions = self.sessions_cached();
         if !sessions.is_empty() {
-            for s in sessions.iter().take(6) {
+            for (i, s) in sessions.iter().take(Self::RECENT_N).enumerate() {
                 let preview = s
                     .feed
                     .iter()
@@ -4660,12 +4808,11 @@ impl TuiApp {
                     })
                     .unwrap_or_else(|| format!("{} messages ({})", s.history.len(), s.provider));
                 let cut: String = preview.chars().take(58).collect();
+                let (marker, tag_style) = self.recent_marker(i);
                 lines.push(Line::from(vec![
-                    Span::styled("  · ", Style::default().fg(self.theme.muted.color())),
-                    Span::styled(
-                        format!("{:<20} ", s.tag),
-                        Style::default().fg(self.theme.fg.color()).add_modifier(Modifier::BOLD),
-                    ),
+                    marker,
+                    Span::styled(format!("{:<20}", s.tag), tag_style),
+                    Span::raw(" "),
                     Span::styled(cut, Style::default().fg(self.theme.muted.color())),
                     Span::styled(
                         format!("  {}", format_age(s.saved_at_ms)),
@@ -4673,6 +4820,7 @@ impl TuiApp {
                     ),
                 ]));
             }
+            lines.push(self.recent_hint());
         } else if !graph.tasks.is_empty() {
             for t in graph.tasks.iter().take(6) {
                 let st_col = match t.status {
@@ -4707,8 +4855,9 @@ impl TuiApp {
     /// Table View (`Alt+2` / `/view table`): structured Task DAG & readiness table.
     fn render_table_view(&mut self, f: &mut Frame, area: Rect) {
         let g = self.tab_graph();
+        let width = area.width.saturating_sub(2) as usize;
         if g.tasks.is_empty() {
-            let p = Paragraph::new(vec![
+            let mut lines = vec![
                 Line::raw(""),
                 Line::from(Span::styled(
                     "  ╬ Table View — .arh/tasks.json is empty",
@@ -4720,8 +4869,10 @@ impl TuiApp {
                     "  Run `/prd <file or brief>` to decompose a project, or `/tasks add <title>` to add tasks.",
                     Style::default().fg(self.theme.muted.color()),
                 )),
-            ]);
-            f.render_widget(p, area);
+                Line::raw(""),
+            ];
+            lines.extend(self.recent_rows(width));
+            f.render_widget(Paragraph::new(lines), area);
             return;
         }
 
@@ -4754,7 +4905,9 @@ impl TuiApp {
                 ready
             ));
         }
-        let lines = render::render_markdown(&md, &self.theme, area.width.saturating_sub(2) as usize);
+        let mut lines = render::render_markdown(&md, &self.theme, width);
+        lines.push(Line::raw(""));
+        lines.extend(self.recent_rows(width));
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
     }
 
@@ -4764,11 +4917,26 @@ impl TuiApp {
         let cols = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([
-                Constraint::Ratio(1, 3),
-                Constraint::Ratio(1, 3),
-                Constraint::Ratio(1, 3),
+                Constraint::Ratio(1, 4),
+                Constraint::Ratio(1, 4),
+                Constraint::Ratio(1, 4),
+                Constraint::Ratio(1, 4),
             ])
             .split(area);
+
+        let mut col_recent: Vec<Line<'static>> = Vec::new();
+        for (i, s) in self.sessions_cached().into_iter().take(Self::RECENT_N).enumerate() {
+            let (marker, tag_style) = self.recent_marker(i);
+            col_recent.push(Line::from(vec![marker, Span::styled(s.tag.clone(), tag_style)]));
+            col_recent.push(Line::from(Span::styled(
+                format!("    {} msgs · {}", s.history.len(), format_age(s.saved_at_ms)),
+                Style::default().fg(self.theme.muted.color()),
+            )));
+        }
+        if !col_recent.is_empty() {
+            col_recent.push(Line::raw(""));
+            col_recent.push(self.recent_hint());
+        }
 
         let mut col_blocked = Vec::new();
         let mut col_active = Vec::new();
@@ -4856,23 +5024,31 @@ impl TuiApp {
         render_col(f, cols[0], "Needs Input / Blocked", self.theme.error.color(), col_blocked);
         render_col(f, cols[1], "Pending / In Progress", self.theme.accent.color(), col_active);
         render_col(f, cols[2], "Done", self.theme.success.color(), col_done);
+        render_col(f, cols[3], "Recent chats", self.theme.secondary.color(), col_recent);
     }
 
     /// Gallery View (`Alt+4` / `/view gallery`): 2-column card grid of sessions, tabs, and milestones.
     fn render_gallery_view(&mut self, f: &mut Frame, area: Rect) {
-        let mut cards: Vec<(String, String, String)> = Vec::new();
+        let mut cards: Vec<(String, String, String, bool)> = Vec::new();
         for t in &self.tabs {
             cards.push((
                 format!("Active Tab: {}", t.title),
                 format!("{} · {}", t.provider, if t.model.is_empty() { "default" } else { &t.model }),
                 format!("{} msgs · {} tools · ~{} tok", t.history.len(), t.meter.tool_calls, t.meter.ctx_tokens),
+                false,
             ));
         }
-        for s in self.sessions_cached().into_iter().take(6) {
+        for (i, s) in self.sessions_cached().into_iter().take(Self::RECENT_N).enumerate() {
+            let sel = self.recent_sel == Some(i);
             cards.push((
-                format!("Session: {}", s.tag),
+                format!("{}Chat: {}", if sel { "▸ " } else { "" }, s.tag),
                 format!("{} · {}", s.provider, format_age(s.saved_at_ms)),
-                format!("{} messages · `/sessions resume {}`", s.history.len(), s.tag),
+                if sel {
+                    format!("{} messages · Enter to open & continue", s.history.len())
+                } else {
+                    format!("{} messages · ↓ to select", s.history.len())
+                },
+                sel,
             ));
         }
         let g = self.tab_graph();
@@ -4884,6 +5060,7 @@ impl TuiApp {
                 g.next_unblocked()
                     .map(|n| format!("Next: {} — {}", n.id, n.title))
                     .unwrap_or_else(|| "All tasks complete".into()),
+                false,
             ));
         }
 
@@ -4894,14 +5071,19 @@ impl TuiApp {
 
         let mut left_lines: Vec<Line<'static>> = Vec::new();
         let mut right_lines: Vec<Line<'static>> = Vec::new();
-        for (i, (title, sub, meta)) in cards.into_iter().enumerate() {
+        for (i, (title, sub, meta, sel)) in cards.into_iter().enumerate() {
             let target = if i % 2 == 0 { &mut left_lines } else { &mut right_lines };
-            target.push(Line::from(Span::styled(
-                format!(" ╭─ {title}"),
+            let title_style = if sel {
+                Style::default()
+                    .fg(self.theme.accent_fg.color())
+                    .bg(self.theme.accent.color())
+                    .add_modifier(Modifier::BOLD)
+            } else {
                 Style::default()
                     .fg(self.theme.accent.color())
-                    .add_modifier(Modifier::BOLD),
-            )));
+                    .add_modifier(Modifier::BOLD)
+            };
+            target.push(Line::from(Span::styled(format!(" ╭─ {title}"), title_style)));
             target.push(Line::from(Span::styled(
                 format!(" │  {sub}"),
                 Style::default().fg(self.theme.fg.color()),

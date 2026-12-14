@@ -292,6 +292,8 @@ Tips: say what "done" means (`...and the tests pass`), name files when you know 
 | Ctrl+T / Ctrl+Tab / Ctrl+W | New tab / next tab / close tab |
 | Ctrl+Y / Ctrl+N | Approve / deny the next pending action |
 | Alt+1..4 | Live / Table / Board / Gallery view |
+| ↓ / ↑, Enter (empty prompt) | Pick a recent chat on the home screen or in Table / Board / Gallery, then open it and keep chatting |
+| Ctrl+← | All saved chats |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo (input, or last turn when the input is empty) |
 | Ctrl+L / Ctrl+U | Clear the feed / clear the input |
 | Ctrl+C / Ctrl+Q | Copy selection (or quit) / quit |
