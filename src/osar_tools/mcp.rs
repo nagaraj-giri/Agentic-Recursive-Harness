@@ -441,7 +441,7 @@ pub async fn handle_request_with_opts(gw: &ToolGateway, as_agent: &Agent, princi
                 Ok(crate::osar_tools::Outcome::NeedsApproval { approval_id, reason }) | Ok(crate::osar_tools::Outcome::Staged { approval_id, reason, .. }) => Ok(json!({
                     "status": "input_required",
                     "approval_id": approval_id,
-                    "content": [{"type": "text", "text": format!("Waiting for your approval in Musaid ({reason}). Approval id: {approval_id}")}],
+                    "content": [{"type": "text", "text": format!("Waiting for your approval in ARH ({reason}). Approval id: {approval_id}")}],
                     "isError": false
                 })),
                 Ok(crate::osar_tools::Outcome::Denied { reason }) => Ok(json!({"content": [{"type": "text", "text": format!("Denied: {reason}")}], "isError": true})),

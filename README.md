@@ -307,7 +307,7 @@ never in config, logs or traces. Standard env vars (`ANTHROPIC_API_KEY`, `OPENAI
 Subscription logins are reused from each vendor's own CLI when installed: Claude Code (`claude`),
 Codex (`codex`), Gemini CLI (`gemini`), Qwen Code (`qwen`), Kimi CLI (`kimi`), Antigravity (`agy`).
 Ollama, LM Studio, llama.cpp, vLLM and Jan are auto-detected on their default ports; LocalAI and
-other OpenAI-compatible servers can be added with `arh providers setup`.
+other OpenAI-compatible servers can be added with `arh providers setup`. To see what a connected provider offers, run `arh providers models <id>` (for example `arh providers models cli:antigravity`); `/models` in the TUI shows the same list and remembers it between runs.
 
 ARH never falls back silently to a different provider than the one you selected.
 

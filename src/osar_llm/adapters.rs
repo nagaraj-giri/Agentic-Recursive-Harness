@@ -1076,7 +1076,7 @@ impl Provider for Scripted {
 /// Models available to the signed-in Google Antigravity CLI (`agy models`).
 async fn agy_models(bin: &std::path::Path) -> Vec<ModelInfo> {
     let mut out = vec![ModelInfo { id: "default".into(), name: "Antigravity (Default)".into() }];
-    if let Ok(raw) = run_process(bin, &["models".into()], "", None, Duration::from_secs(12)).await {
+    if let Ok(raw) = run_process(bin, &["models".into()], "", None, Duration::from_secs(45)).await {
         for line in raw.lines() {
             if let Some((id, name)) = line.split_once('\t') {
                 let id = id.trim();

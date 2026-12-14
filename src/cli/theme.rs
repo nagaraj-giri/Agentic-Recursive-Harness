@@ -1,6 +1,6 @@
 //! # theme — Live Skin Engine & Calm Mode (inspired by `hellosverre/claude-skins`)
 //!
-//! Ships 11 curated palettes (with `musaid-noir` as the signature obsidian + coral-pink default),
+//! Ships 11 curated palettes (with `arh-noir` as the signature obsidian + coral-pink default),
 //! global (`<ARH_HOME>/theme.json`) and per-project (`<workdir>/.arh/theme.json`) persistence,
 //! custom AI-designed JSON skin support (`<ARH_HOME>/themes/<name>.json`), and Calm Mode.
 use ratatui::style::Color;
@@ -48,17 +48,17 @@ pub struct ThemePrefs {
 impl Default for ThemePrefs {
     fn default() -> Self {
         Self {
-            skin: "musaid-noir".into(),
+            skin: "arh-noir".into(),
             calm_mode: false,
         }
     }
 }
 
-/// All 11 built-in developer & Musaid themes.
+/// All 11 built-in developer themes.
 pub fn builtin_themes() -> Vec<ThemePalette> {
     vec![
         ThemePalette {
-            name: "musaid-noir".into(),
+            name: "arh-noir".into(),
             bg: Rgb(14, 16, 20),
             surface: Rgb(23, 26, 33),
             border: Rgb(44, 49, 61),
@@ -305,6 +305,8 @@ pub fn all_themes(data_dir: &Path) -> Vec<ThemePalette> {
 
 pub fn find_theme(data_dir: &Path, name: &str) -> ThemePalette {
     let list = all_themes(data_dir);
+    // Old saved prefs used the pre-rename name of the default skin.
+    let name = if name.eq_ignore_ascii_case("musaid-noir") { "arh-noir" } else { name };
     list.iter()
         .find(|t| t.name.eq_ignore_ascii_case(name))
         .cloned()
@@ -369,7 +371,7 @@ mod tests {
         std::fs::create_dir_all(&wd).unwrap();
 
         assert_eq!(builtin_themes().len(), 11);
-        assert_eq!(find_theme(&data, "musaid-noir").name, "musaid-noir");
+        assert_eq!(find_theme(&data, "arh-noir").name, "arh-noir");
         assert_eq!(find_theme(&data, "tokyo-night").name, "tokyo-night");
 
         save_global_prefs(&data, &ThemePrefs { skin: "dracula".into(), calm_mode: false }).unwrap();

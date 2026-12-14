@@ -1,4 +1,4 @@
-//! Headless core abstractions shared by `musaid-desktop` and `musaid-heartbeat`.
+//! Headless core abstractions shared by ARH front-ends and background workers.
 use async_trait::async_trait;
 use serde_json::Value;
 

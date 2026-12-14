@@ -375,6 +375,21 @@ impl Wizard {
         }
     }
 
+    /// Show a previously fetched list straight away while the live list is still loading.
+    pub fn seed_models(&mut self, provider: &str, list: Vec<String>) {
+        let sel = self.selected_model();
+        if let Some(b) = self.board.iter_mut().find(|b| b.id == provider && b.loading) {
+            let mut seen = HashSet::new();
+            let cached: Vec<String> = list.into_iter().filter(|m| !m.trim().is_empty() && seen.insert(m.clone())).collect();
+            if !cached.is_empty() {
+                b.models = cached;
+            }
+        }
+        if let Some((p, m)) = sel {
+            self.focus_model(&p, &m);
+        }
+    }
+
     /// Live model list for one provider arrived (or failed). Keeps the highlighted row stable.
     pub fn set_models(&mut self, provider: &str, result: Result<Vec<String>, String>) {
         let sel = self.selected_model();

@@ -199,6 +199,10 @@ enum Cmd {
 enum ProviderCmd {
     /// List active/detected providers
     List,
+    /// List the live models a connected provider offers (same list as `/models` in the TUI)
+    Models {
+        provider: String,
+    },
     /// Select and persist the active provider (and optional model) used across ARH sessions
     Use {
         provider: String,
@@ -1366,6 +1370,25 @@ async fn main() {
                 let _ = h.rt.store.set_setting("default_provider", provider);
                 let _ = h.rt.store.set_setting("selected_model", &chosen_model);
                 println!("Selected `{provider}` ({chosen_model}). All ARH sessions will now use this provider and model.");
+            }
+            Some(ProviderCmd::Models { provider }) => {
+                if !h.rt.llm.has(provider) {
+                    eprintln!("Provider `{provider}` is not configured or detected. Run `arh providers` first.");
+                    std::process::exit(1);
+                }
+                let t0 = std::time::Instant::now();
+                match h.rt.llm.models(provider).await {
+                    Ok(list) => {
+                        for m in &list {
+                            if m.name.is_empty() || m.name == m.id { println!("{}", m.id); } else { println!("{}\t{}", m.id, m.name); }
+                        }
+                        eprintln!("{} model(s) from `{provider}` in {:.1}s", list.len(), t0.elapsed().as_secs_f32());
+                    }
+                    Err(e) => {
+                        eprintln!("Couldn't list models for `{provider}`: {e}");
+                        std::process::exit(1);
+                    }
+                }
             }
             Some(ProviderCmd::Catalog { .. }) => unreachable!(),
             Some(ProviderCmd::Setup {

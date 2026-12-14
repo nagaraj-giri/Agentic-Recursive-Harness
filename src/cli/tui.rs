@@ -3,13 +3,13 @@
 //! Combines the cleanest ergonomics of **Claude Code**, **OpenCode**, **DeepSeek Harness**,
 //! **Qwen Code**, **harnss**, **prismantis**, **claude-skins**, and **claude-task-master**:
 //!
-//! - **Minimal Default View (`LayoutMode::Minimal`)**: pixel-art Musaid mascot + `Musaid / Your AI Co-worker`
+//! - **Minimal Default View (`LayoutMode::Minimal`)**: pixel-art ARH mark + `ARH / Recursive Harness`
 //!   + 4 Workspace View modes (`Live` · `Table` · `Board` · `Gallery`, `Alt+1..4` / `/view`),
 //!   borderless `Needs input` / `Recent` landing, horizontal-rule composer with coral-pink left bar
 //!   and `FreeHand` badge strip, zero sidebars by default.
 //! - **Studio Mode (`Ctrl+B` / `/layout studio`)**: Multi-Session Tab Bar (`Ctrl+T`, `Ctrl+Tab`, `Ctrl+W`, `/tab`)
 //!   + Right Inspector Sidebar (Context Gauge, FreeHand Meter, Task Master DAG, RRSI Skills & Probes).
-//! - **Live Skin Engine & Calm Mode (`Ctrl+K` / `/skin`, `/calm`)**: 11 curated palettes (`musaid-noir` default),
+//! - **Live Skin Engine & Calm Mode (`Ctrl+K` / `/skin`, `/calm`)**: 11 curated palettes (`arh-noir` default),
 //!   live-preview picker modal, global & `.arh/theme.json` project pinning, AI `/skin create <vibe>`,
 //!   and Calm Mode (no spinner motion + folded read-only tool rows).
 //! - **Rich Terminal Renderer**: Pure-Rust Markdown tables, syntax-highlighted code blocks,
@@ -1252,17 +1252,36 @@ impl TuiApp {
         w.filter = filter.trim().to_string();
         let (p, m) = (self.tab().provider.clone(), self.tab().model.clone());
         w.focus_model(&p, &m);
+        // Slow CLIs (Antigravity cold-starts in ~12s) show their last known list immediately.
+        for c in &conn {
+            if let Some(cached) = self
+                .harness
+                .rt
+                .store
+                .setting(&format!("models_cache:{}", c.id))
+                .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+            {
+                w.seed_models(&c.id, cached);
+            }
+        }
         self.wizard = Some(w);
         for c in conn {
             let rt = self.harness.rt.clone();
             let tx = self.tx.clone();
             tokio::spawn(async move {
-                let result = rt
+                let result: Result<Vec<String>, String> = rt
                     .llm
                     .models(&c.id)
                     .await
                     .map(|v| v.into_iter().map(|m| m.id).collect())
                     .map_err(|e| e.to_string());
+                if let Ok(list) = &result {
+                    if list.len() > 1 {
+                        if let Ok(js) = serde_json::to_string(list) {
+                            let _ = rt.store.set_setting(&format!("models_cache:{}", c.id), &js);
+                        }
+                    }
+                }
                 let _ = tx.send(UiEvent::WizardModels { provider: c.id, result });
             });
         }
@@ -4137,7 +4156,7 @@ impl TuiApp {
         );
     }
 
-    /// Sketch-faithful Minimal hero: Musaid mascot + `Musaid` + `Your AI Co-worker` + hairline +
+    /// Sketch-faithful Minimal hero: ARH mark + `ARH` + `Recursive Harness` + hairline +
     /// 4 Workspace View icons (`≡` `⊞` `▤` `▦`) on left; `Agentic Recursive Harness v0.1.0` &
     /// active runtime line on right. Zero extra quick-action chips.
     fn render_hero(&mut self, f: &mut Frame, area: Rect) {
@@ -4146,8 +4165,8 @@ impl TuiApp {
             .constraints([Constraint::Length(24), Constraint::Min(30)])
             .split(area);
 
-        // Left: Musaid pixel mascot + branding + 4 CP437-safe view icons directly below hairline
-        let mut left_lines = render::musaid_mascot_lines(&self.theme);
+        // Left: ARH pixel mark + branding + 4 CP437-safe view icons directly below hairline
+        let mut left_lines = render::arh_logo_lines(&self.theme);
         let view_icons = [
             (WorkspaceView::Live, "≡"),
             (WorkspaceView::Table, "╬"),
@@ -4289,7 +4308,7 @@ impl TuiApp {
         let mut spans = vec![
             Span::raw(" "),
             Span::styled(
-                "Musaid ARH",
+                "ARH",
                 Style::default()
                     .fg(self.theme.accent.color())
                     .add_modifier(Modifier::BOLD),
@@ -4411,7 +4430,7 @@ impl TuiApp {
                     built
                 };
                 lines.push(Line::from(vec![Span::styled(
-                    "◆ Musaid ARH (streaming)",
+                    "◆ ARH (streaming)",
                     Style::default().fg(self.theme.success.color()).add_modifier(Modifier::BOLD),
                 )]));
                 lines.extend(slines);
@@ -4540,7 +4559,7 @@ impl TuiApp {
                 FeedEntry::Assistant(t) => {
                     flush_folded(&mut folded_reads, &mut lines, &self.theme);
                     lines.push(Line::from(vec![Span::styled(
-                        "◆ Musaid ARH",
+                        "◆ ARH",
                         Style::default()
                             .fg(self.theme.success.color())
                             .add_modifier(Modifier::BOLD),
@@ -5435,7 +5454,7 @@ impl TuiApp {
         ];
         preview.extend(render::render_diff_card(
             "theme.rs",
-            "@@ -1,2 +1,2 @@\n- skin = \"plain\"\n+ skin = \"musaid-noir\"",
+            "@@ -1,2 +1,2 @@\n- skin = \"plain\"\n+ skin = \"arh-noir\"",
             &self.theme,
         ));
         f.render_widget(Paragraph::new(preview), cols[1]);
