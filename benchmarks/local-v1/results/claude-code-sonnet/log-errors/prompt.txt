@@ -1,0 +1,1 @@
+Count the ERROR lines in app.log and write just that number to errors.txt.

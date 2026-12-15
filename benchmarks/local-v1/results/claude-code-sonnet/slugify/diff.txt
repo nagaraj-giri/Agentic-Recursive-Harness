@@ -1,0 +1,16 @@
+--- a/text_utils.py
++++ b/text_utils.py
+@@ -1,2 +1,12 @@
++import re
++
++
+ def slugify(text):
+-    raise NotImplementedError
++    """Return a URL-friendly slug: lowercase, with each run of
++    non-alphanumeric characters collapsed to a single '-', and no
++    leading/trailing '-'.
++
++    >>> slugify('  Hello, World! ')
++    'hello-world'
++    """
++    return re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")

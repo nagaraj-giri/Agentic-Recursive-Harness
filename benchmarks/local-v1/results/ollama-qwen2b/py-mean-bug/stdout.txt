@@ -1,0 +1,3 @@
+The glob search seems to be returning no files. Let me try a different approach to find the files.
+
+Let me try reading the temp directory differently.

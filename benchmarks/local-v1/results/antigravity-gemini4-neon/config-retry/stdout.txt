@@ -1,0 +1,1 @@
+Updated [config.json](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_config-retry_lqi3xt83/config.json) so `"retries"` is `3` while preserving all other fields (`"service": "arh-api"`, `"port": 8080`) and valid JSON formatting.

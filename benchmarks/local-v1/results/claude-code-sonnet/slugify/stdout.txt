@@ -1,0 +1,14 @@
+I've implemented `slugify` in `text_utils.py`, but I couldn't run it. Both Python run attempts needed approval, and this session can't grant it.
+
+```python
+import re
+
+def slugify(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")
+```
+
+It trims and lowercases the text. It then replaces each run of characters outside `a-z0-9` with one `-`, and strips any `-` left at the ends. Reading the code, `'  Hello, World! '` gives `'hello-world'`. Input with no alphanumerics, such as `'!!!'`, gives `''`.
+
+Non-ASCII letters count as non-alphanumeric, so `'Café'` becomes `'caf'`. If you want accented letters transliterated or kept, say so and I'll change it.
+
+The function has a doctest with your example. To run it yourself: `python -m doctest -v text_utils.py`.

@@ -1,0 +1,5 @@
+I changed the filter in `math.js` line 2 from `n % 2 === 1` to `n % 2 === 0`, so `sumEven` now keeps the even numbers. I couldn't run `node math.js` because the harness blocked it pending approval, so the fix hasn't been run.
+
+By hand, the even numbers in `[1, 2, 3, 4, 5, 6]` are 2, 4 and 6, which add up to 12. The old filter kept 1, 3 and 5, which gave 9.
+
+Running `node math.js` should print 12.

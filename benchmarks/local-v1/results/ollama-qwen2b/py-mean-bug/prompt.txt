@@ -1,0 +1,1 @@
+stats.py has a bug: mean([2, 4, 6]) does not return 4. Fix the mean function.

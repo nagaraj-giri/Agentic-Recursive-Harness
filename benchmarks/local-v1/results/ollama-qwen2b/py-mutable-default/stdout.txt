@@ -1,0 +1,5 @@
+I found the issue. The `bag` parameter in the `add_item` function is defined with default `[]`, but since `list` is mutable and not `None`, this is a Python quirk where mutable defaults leak between calls.
+
+The fix is to use a mutable default value (the empty list) instead of a tuple default value. This works because:
+- `bag.append()` modifies the list, but since the default is `[]` (not a tuple), the same list object is reused.
+- Each call creates a

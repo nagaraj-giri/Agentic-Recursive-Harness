@@ -1,0 +1,1 @@
+Tidy this folder: move every .txt file into a new folder named docs, and delete every .log file. Leave other files alone.

@@ -1,0 +1,11 @@
+--- a/text_utils.py
++++ b/text_utils.py
+@@ -1,2 +1,6 @@
+-def slugify(text):
+-    raise NotImplementedError
++import re
++
++
++def slugify(text: str) -> str:
++    return re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")
++

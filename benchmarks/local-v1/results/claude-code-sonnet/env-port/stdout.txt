@@ -1,0 +1,9 @@
+I updated `.env`. It now reads:
+
+```
+PORT=8080
+DB_HOST=localhost
+LOG_LEVEL=info
+```
+
+`PORT` changed from 3000 to 8080 and `LOG_LEVEL=info` is on a new line. `DB_HOST=localhost` is unchanged. I rewrote the file with the Write tool and didn't read it back, so I haven't confirmed the saved contents.

@@ -1,0 +1,3 @@
+app.log has 3 lines containing `ERROR`, and I wrote `3` to `errors.txt`. I counted with `grep -c 'ERROR' app.log`. That match is case-sensitive, so lowercase "error" lines aren't counted. I haven't opened `app.log` to check the lines by eye.
+
+My first attempt, in PowerShell, was blocked by the tool. I reran it with grep instead.

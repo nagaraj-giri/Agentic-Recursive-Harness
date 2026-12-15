@@ -1,0 +1,6 @@
+Renamed `calc_total` to `compute_total` and updated its caller:
+
+- [lib.py](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_rename-function_93iify_j/lib.py): renamed `def calc_total(items):` to `def compute_total(items):`.
+- [app.py](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_rename-function_93iify_j/app.py): updated the import and call from `calc_total` to `compute_total`.
+
+Verified by running `python app.py`, which exited with code `0` and output `30`.

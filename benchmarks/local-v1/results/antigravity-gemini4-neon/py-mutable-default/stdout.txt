@@ -1,0 +1,6 @@
+Fixed the mutable default argument in [cart.py](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_py-mutable-default_43yg0vpj/cart.py#L1-L5):
+
+- Changed `def add_item(item, bag=[]):` to `def add_item(item, bag=None):` and initialized `bag = []` when `bag is None`.
+
+**Verification:**
+- Ran a Python check verifying that consecutive calls `add_item('a')` and `add_item('b')` return `['a']` and `['b']` independently, and that passing an existing list (non-empty or empty) mutates and returns it as expected (`ALL CHECKS PASSED`).

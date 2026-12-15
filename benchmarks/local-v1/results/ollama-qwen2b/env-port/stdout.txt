@@ -1,0 +1,15 @@
+I'll help you edit the .env file to change PORT to 8080 and add LOG_LEVEL=info while keeping DB_HOST as it is.
+
+Let me first find and read the .env file to see its current contents.
+
+Found the .env file. Now let me read its contents to see the current configuration.
+
+I can see the current .env file has:
+- Line 1: PORT=3000
+- Line 2: DB_HOST=localhost
+
+Now I need to:
+1. Change PORT from 3000 to 8080
+2. Add LOG_LEVEL=info after DB_HOST
+
+I'll use `code.edit` to make these changes. First, I'll replace PORT and then add the new line.

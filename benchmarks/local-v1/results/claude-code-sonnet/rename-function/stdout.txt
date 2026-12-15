@@ -1,0 +1,7 @@
+I renamed `calc_total` to `compute_total`, but I couldn't run the program to check it. Running `python app.py` needs approval, and the approval step blocked it in both the Bash and PowerShell tools.
+
+- **`lib.py`:** the function is now `def compute_total(items):`.
+- **`app.py`:** the import is now `from lib import compute_total`, and `main()` calls `compute_total([10, 20])`.
+- **Leftover references:** a search of the directory finds no remaining `calc_total`.
+
+`app.py` imports and calls the new name, and the function body in `lib.py` is unchanged, so `python app.py` should print `30`. If you approve the command, or run it yourself, that would confirm it.

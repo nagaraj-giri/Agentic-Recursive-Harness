@@ -1,0 +1,7 @@
+Bumped the version from `0.1.0` to `0.2.0` across all occurrences in the workspace:
+
+- [VERSION](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_version-bump_lzpfrbky/VERSION#L1): `0.1.0` → `0.2.0`
+- [README.md](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_version-bump_lzpfrbky/README.md#L2): `Version: 0.1.0` → `Version: 0.2.0`
+- [package.json](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_version-bump_lzpfrbky/package.json#L3): `"version": "0.1.0"` → `"version": "0.2.0"`
+
+Verified via workspace search that no other files contained `0.1.0`, and re-read all three files to confirm the updates.

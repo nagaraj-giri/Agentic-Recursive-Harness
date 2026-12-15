@@ -1,0 +1,14 @@
+--- deleted: a.txt
+--- deleted: b.txt
+--- deleted: c.log
+--- deleted: d.log
++++ created: docs/a.txt
+--- a/docs/a.txt
++++ b/docs/a.txt
+@@ -0,0 +1 @@
++a
++++ created: docs/b.txt
+--- a/docs/b.txt
++++ b/docs/b.txt
+@@ -0,0 +1 @@
++b

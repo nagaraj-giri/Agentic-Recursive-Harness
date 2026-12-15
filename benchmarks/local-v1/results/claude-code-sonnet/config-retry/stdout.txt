@@ -1,0 +1,1 @@
+`config.json` now has `"retries": 3`. I changed only that value, so `service` and `port` are as they were. I didn't re-read the file or run a JSON parser afterward. The edit was a single number swap, so it should still be valid JSON.

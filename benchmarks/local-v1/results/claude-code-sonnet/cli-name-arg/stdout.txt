@@ -1,0 +1,20 @@
+I edited `greet.py` to take an optional `--name` argument, but I haven't run it. The sandbox asked for approval on every `python` command I tried, and none of them ran. I haven't confirmed that `--name Raj` prints `Hello, Raj`.
+
+The script now reads like this:
+
+```python
+import argparse
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--name', default='World')
+    args = parser.parse_args()
+    print(f'Hello, {args.name}')
+
+
+if __name__ == '__main__':
+    main()
+```
+
+By reading the code, `python greet.py` should print `Hello, World` and `python greet.py --name Raj` should print `Hello, Raj`. You can run both to confirm.

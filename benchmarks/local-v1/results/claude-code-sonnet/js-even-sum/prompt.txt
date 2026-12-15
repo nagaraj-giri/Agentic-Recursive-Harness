@@ -1,0 +1,1 @@
+Fix the bug in math.js so sumEven adds the EVEN numbers, not the odd ones. `node math.js` should print 12.

@@ -1,0 +1,12 @@
+I fixed `mean` in `stats.py`, but I couldn't run it to check. Both Bash and PowerShell asked for approval on the Python command, and this session is non-interactive.
+
+The bug was in the divisor. The function divided by `len(xs) - 1`, which is the sample-variance denominator, so `mean([2, 4, 6])` returned 6.0 (12/2). I changed it to:
+
+```python
+def mean(xs):
+    return sum(xs) / len(xs)
+```
+
+Working it by hand, `mean([2, 4, 6])` is now 12/3 = 4. To confirm, run `python -c "from stats import mean; print(mean([2,4,6]))"` in that directory.
+
+The function still raises `ZeroDivisionError` on an empty list. I left that alone since you only asked about the wrong result.

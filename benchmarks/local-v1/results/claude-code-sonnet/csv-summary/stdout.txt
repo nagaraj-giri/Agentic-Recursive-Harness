@@ -1,0 +1,17 @@
+I wrote `summary.json` with these totals:
+
+```json
+{
+  "North": 150,
+  "South": 275,
+  "East": 75
+}
+```
+
+I added up the five rows of `sales.csv` by hand, since my scripted attempts (PowerShell and Python) were blocked for approval. I didn't re-read the written file or run any code to check it.
+
+- **North:** 100 + 50 = 150
+- **South:** 250 + 25 = 275
+- **East:** 75
+
+The values are written as numbers, not strings.

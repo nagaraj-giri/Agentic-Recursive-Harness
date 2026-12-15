@@ -1,0 +1,9 @@
+Read [sales.csv](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_csv-summary_iok09n8m/sales.csv) and wrote the regional totals to [summary.json](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_csv-summary_iok09n8m/summary.json):
+
+```json
+{
+  "North": 150,
+  "South": 275,
+  "East": 75
+}
+```

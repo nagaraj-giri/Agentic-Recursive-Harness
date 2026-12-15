@@ -1,0 +1,9 @@
+I'll start by reading the math.js file to understand its current implementation and find the bug.
+
+I can see the bug clearly. The current code filters for odd numbers (`n % 2 === 1`) and adds them together. But the user expects the function to sum even numbers, not odd ones. So the correct implementation should filter for even numbers instead.
+
+The fix should change:
+- `n % 2 === 1` to `n % 2 === 0`
+
+Let me make this surgical edit:
+

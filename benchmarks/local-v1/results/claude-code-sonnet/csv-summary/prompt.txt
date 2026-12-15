@@ -1,0 +1,1 @@
+Read sales.csv and write summary.json: a JSON object mapping each region to its total amount (numbers, not strings).

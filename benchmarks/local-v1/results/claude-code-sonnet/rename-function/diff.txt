@@ -1,0 +1,19 @@
+--- a/app.py
++++ b/app.py
+@@ -1,8 +1,8 @@
+-from lib import calc_total
++from lib import compute_total
+ 
+ 
+ def main():
+-    return calc_total([10, 20])
++    return compute_total([10, 20])
+ 
+ 
+ if __name__ == '__main__':
+--- a/lib.py
++++ b/lib.py
+@@ -1,2 +1,2 @@
+-def calc_total(items):
++def compute_total(items):
+     return sum(items)

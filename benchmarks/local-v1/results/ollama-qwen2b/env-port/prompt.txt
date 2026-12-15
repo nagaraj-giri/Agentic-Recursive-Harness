@@ -1,0 +1,1 @@
+In the .env file change PORT to 8080 and add a new line LOG_LEVEL=info. Keep DB_HOST as it is.

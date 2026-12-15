@@ -1,0 +1,7 @@
+I changed the version from 0.1.0 to 0.2.0 in all three files:
+
+- `README.md` (line 2): `Version: 0.2.0`
+- `package.json`: `"version": "0.2.0"`
+- `VERSION`: `0.2.0`
+
+A search for `0.1.0` found only those three places. I didn't search again after the edits or run `npm test`.

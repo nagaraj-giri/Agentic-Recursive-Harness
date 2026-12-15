@@ -1,0 +1,1 @@
+cart.py: calling add_item twice without a bag leaks items between calls (add_item('a') then add_item('b') returns ['a', 'b']). Fix it so each call without a bag starts with an empty list.

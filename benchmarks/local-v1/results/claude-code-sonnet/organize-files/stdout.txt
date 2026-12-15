@@ -1,0 +1,7 @@
+The folder is tidied, and the final `ls -R` confirms it:
+
+- **Moved:** `a.txt` and `b.txt` are now in a new `docs/` folder.
+- **Deleted:** `c.log` and `d.log`.
+- **Left alone:** `keep.md`.
+
+Wildcard commands were blocked by the permission checks, so I handled each file by its exact name.

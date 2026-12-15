@@ -1,0 +1,1 @@
+Update config.json so `retries` is 3. Keep every other field and keep it valid JSON.

@@ -1,0 +1,4 @@
+Fixed the `mean` function in [stats.py](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_py-mean-bug_bdh01pyc/stats.py#L1-L2) by changing the divisor from `len(xs) - 1` to `len(xs)`.
+
+**Verification:**
+Ran `python -c "import stats; assert stats.mean([2, 4, 6]) == 4; assert stats.mean([10]) == 10; print('OK:', stats.mean([2, 4, 6]))"` → `OK: 4.0`.

@@ -1,0 +1,9 @@
+--- a/config.json
++++ b/config.json
+@@ -1,5 +1,5 @@
+ {
+   "service": "arh-api",
+   "port": 8080,
+-  "retries": 0
++  "retries": 3
+ }

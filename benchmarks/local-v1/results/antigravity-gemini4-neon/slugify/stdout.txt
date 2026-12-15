@@ -1,0 +1,7 @@
+Implemented `slugify(text)` in [text_utils.py](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_slugify_9fik328c/text_utils.py#L1-L5):
+
+- Trims whitespace and lowercases the input (`text.strip().lower()`).
+- Replaces runs of non-alphanumeric characters (`[^a-z0-9]+`) with a single `'-'`.
+- Strips any leading or trailing `'-'`.
+
+Verified with Python against `'  Hello, World! '` -> `'hello-world'`, underscores, repeated hyphens/spaces, digits, punctuation-only, whitespace-only, and empty strings — all passed.

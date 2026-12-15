@@ -1,0 +1,19 @@
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,2 @@
+ # Demo
+-Version: 0.1.0
++Version: 0.2.0
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-0.1.0
++0.2.0
+--- a/package.json
++++ b/package.json
+@@ -1,4 +1,4 @@
+ {
+   "name": "demo",
+-  "version": "0.1.0"
++  "version": "0.2.0"
+ }

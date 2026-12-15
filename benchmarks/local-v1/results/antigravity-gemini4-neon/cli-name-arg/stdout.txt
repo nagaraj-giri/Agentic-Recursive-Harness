@@ -1,0 +1,5 @@
+Updated [greet.py](file:///%USERPROFILE%/AppData/Local/Temp/arhb_antigravity-gemini4-neon_cli-name-arg_c1vy0kmk/greet.py) to parse an optional `--name` argument (defaulting to `'World'`) using `argparse` and print `f'Hello, {args.name}'`.
+
+Verified with:
+- `python greet.py` -> `Hello, World`
+- `python greet.py --name Raj` -> `Hello, Raj`
