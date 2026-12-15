@@ -71,7 +71,7 @@ def report(data):
     L += ["", "## How to read this", "",
           "- Claude Code and Antigravity are subscription command-line agents. Inside ARH they make the edits with their own built-in tools "
           "(0 ARH tool calls), so their scores mostly measure those agents, not ARH's tool loop.",
-          "- Only the local Ollama runs use ARH's own tools end to end. A 2B model is too small to finish these edits; it repeats the same failed edit until the time limit.",
+          "- Only the local Ollama runs use ARH's own tools end to end. A 2B model is too small for most of these edits: it passed only the two data tasks and otherwise repeated the same failed edit until the time limit.",
           "- Measuring ARH's own loop with a frontier model needs an API-key provider (Anthropic, OpenAI, OpenRouter). That is the next run to do.",
           "- Gemini CLI was dropped: Google has retired it for personal accounts (\"migrate to Antigravity\").",
           "- Each task ran once, so a one-task difference is noise. Cost is the API-equivalent cost each CLI reports, at 3.6725 AED per USD; subscriptions bill the plan, and the local model costs nothing.",

@@ -1,0 +1,10 @@
+--- a/greet.py
++++ b/greet.py
+@@ -1,5 +1,5 @@
+-def main():
+-    print('Hello, World')
++def main(name='World'):
++    print('Hello, ' + name)
+ 
+ 
+ if __name__ == '__main__':

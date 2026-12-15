@@ -1,0 +1,2 @@
+FAIL
+AssertionError: compute_total missing

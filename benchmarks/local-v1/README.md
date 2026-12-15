@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|---|---|
 | Antigravity · Gemini 4 Neon (Medium) | subscription CLI; its own agent edits files | **11/12** | 39 | 289,205 | 0 | 0.00 | complete |
 | Claude Code · Sonnet | subscription CLI; its own agent edits files | **12/12** | 43 | 3,940,612 | 0 | 18.21 | complete |
-| Ollama · c5-qwen35-2b (local) | local model; ARH's own tools do the work | **0/5** | 150 | 0 | 0 | 0.00 | running (5/12 done) |
+| Ollama · c5-qwen35-2b (local) | local model; ARH's own tools do the work | **2/12** | 150 | 5,402 | 2 | 0.00 | complete |
 
 ## Passed by category
 
@@ -16,10 +16,10 @@
 |---|---|---|---|
 | Config edit | 1/2 | 2/2 | 0/2 |
 | Bug fix | 3/3 | 3/3 | 0/3 |
-| Multi-file refactor | 2/2 | 2/2 | — |
-| New feature | 2/2 | 2/2 | — |
-| Data processing | 2/2 | 2/2 | — |
-| File operations | 1/1 | 1/1 | — |
+| Multi-file refactor | 2/2 | 2/2 | 0/2 |
+| New feature | 2/2 | 2/2 | 0/2 |
+| Data processing | 2/2 | 2/2 | 2/2 |
+| File operations | 1/1 | 1/1 | 0/1 |
 
 ## Every run
 
@@ -54,11 +54,18 @@
 | Ollama | Bug fix | `py-mean-bug` | **Fail** | 150.5 | — | — | — | — | AssertionError: 6.0 |
 | Ollama | Bug fix | `js-even-sum` | **Fail** | 150.5 | — | — | — | — | AssertionError: node printed '9' |
 | Ollama | Bug fix | `py-mutable-default` | **Fail** | 150.5 | — | — | — | — | AssertionError: state leaks between calls |
+| Ollama | Multi-file refactor | `version-bump` | **Fail** | 150.5 | — | — | — | — | AssertionError |
+| Ollama | Multi-file refactor | `rename-function` | **Fail** | 150.4 | — | — | — | — | AssertionError: compute_total missing |
+| Ollama | New feature | `slugify` | **Fail** | 150.4 | — | — | — | — | NotImplementedError |
+| Ollama | New feature | `cli-name-arg` | **Fail** | 150.4 | — | — | — | — | AssertionError: Hello, World |
+| Ollama | Data processing | `csv-summary` | Pass | 150.5 | — | — | — | — | ok |
+| Ollama | Data processing | `log-errors` | Pass | 121.0 | 3 | 2 | 5,253 | 149 | ok |
+| Ollama | File operations | `organize-files` | **Fail** | 150.4 | — | — | — | — | FileNotFoundError: [WinError 3] The system cannot find the path specified: 'docs' |
 
 ## How to read this
 
 - Claude Code and Antigravity are subscription command-line agents. Inside ARH they make the edits with their own built-in tools (0 ARH tool calls), so their scores mostly measure those agents, not ARH's tool loop.
-- Only the local Ollama runs use ARH's own tools end to end. A 2B model is too small to finish these edits; it repeats the same failed edit until the time limit.
+- Only the local Ollama runs use ARH's own tools end to end. A 2B model is too small for most of these edits: it passed only the two data tasks and otherwise repeated the same failed edit until the time limit.
 - Measuring ARH's own loop with a frontier model needs an API-key provider (Anthropic, OpenAI, OpenRouter). That is the next run to do.
 - Gemini CLI was dropped: Google has retired it for personal accounts ("migrate to Antigravity").
 - Each task ran once, so a one-task difference is noise. Cost is the API-equivalent cost each CLI reports, at 3.6725 AED per USD; subscriptions bill the plan, and the local model costs nothing.

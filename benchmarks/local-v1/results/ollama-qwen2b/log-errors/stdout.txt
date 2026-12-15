@@ -1,0 +1,8 @@
+I can see 3 ERROR lines in the log file:
+- L2: ERROR db timeout
+- L4: ERROR disk full
+- L6: ERROR db timeout
+
+The count of ERROR lines is 3.
+
+Done. The file `errors.txt` now contains the count of ERROR lines from `app.log`: **3**.

@@ -1,0 +1,9 @@
+I'll help you implement the `slugify(text)` function. Let me first check if it already exists in the text_utils.py file.
+
+The file path seems to have an internal access issue. Let me try to access it differently:
+
+The file exists and just has a placeholder implementation. Now I'll implement the `slugify` function with the requirements:
+- lowercase
+- trim
+- replace every run of non-alphanumeric characters with a single '-'
+- strip leading/trailing '-'

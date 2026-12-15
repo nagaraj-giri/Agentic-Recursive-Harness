@@ -1,0 +1,8 @@
+I'll help you tidy the folder by moving .txt files to a docs folder and deleting .log files. Let me start by finding all these files.
+
+Found two .txt files: a.txt and b.txt. Now let me find all .log files.
+
+Found two .log files: c.log and d.log. Now I need to create the docs folder and move the txt files there, then delete the log files.
+
+Let me first read the content of the txt files to make sure they're not important, then create the docs folder.
+

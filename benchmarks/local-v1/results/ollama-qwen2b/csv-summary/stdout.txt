@@ -1,0 +1,8 @@
+I read the sales.csv file. It contains columns `region` and `amount` with the following data:
+- North: 100, 50 → total 150
+- South: 250, 25 → total 275
+- East: 75 → total 75
+
+Let me calculate the totals for each region and write the summary.json file.
+
+I've written `summary.json`
