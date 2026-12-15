@@ -249,14 +249,14 @@ Tips: say what "done" means (`...and the tests pass`), name files when you know 
 | Command | What it does |
 |---|---|
 | `arh` | Full-screen terminal UI (`--plain` for a line REPL) |
-| `arh run "<task>"` | Run one task autonomously and exit |
+| `arh run ["<task>"] [-f file] [--report out.json] [--auto-approve]` | Run one task autonomously and exit (`--no-skills` for baseline A/B runs) |
 | `arh providers [list\|use <id> [model]\|catalog [preset]\|setup <preset> --key ...]` | List, select, browse or register providers |
 | `arh doctor` | Check providers, selected model, tools, skills, probes, memory and audit chain |
 | `arh skills [list\|show <id>\|probes]` | Inspect skills and the workspace's verification probes |
 | `arh optimize [--dry-run]` | Propose skill edits from recent failures (promotion needs validation; see below) |
 | `arh eval run <suite.json>` · `arh eval capture <job>` | Run an eval suite, or turn a past job into an eval case |
 | `arh replay export <job>` · `arh replay eval` | Freeze a past job as a replay world; evaluate policies offline |
-| `arh bench [--suite real --file tasks.jsonl] [--out report.json]` | `real`: run coding tasks in isolated temp workspaces and check each with its `verify_cmd`. Default: synthetic smoke test |
+| `arh bench [--suite real\|ab --ab mode\|memory\|skills\|tools] [--file tasks.jsonl] [--attempts k] [--out report.json]` | `real`: run ARH, Terminal-Bench, or SWE-bench tasks (host or `--sandbox docker\|opensandbox`); `ab`: paired A/B lift (`pass@1`, `pass@k`, tokens, cost). Default: synthetic smoke test |
 | `arh memory [add\|search\|profile\|list\|show\|confirm\|dispute\|correct]` | Local knowledge graph. Relevant memories are attached to each task message automatically |
 | `arh memory links [--accept 1,2\|all] [--reject N]` | Review proposed duplicate merges and same-entity links; nothing changes until you accept |
 | `arh memory impact [--json]` | Success rate of task runs with vs without recalled memory |
@@ -266,7 +266,7 @@ Tips: say what "done" means (`...and the tests pass`), name files when you know 
 | `arh serve` · `arh attach <url>` | Headless HTTP + SSE server, and a terminal client for it |
 | `arh skin [name] [--pin] [--calm true\|false]` | Terminal colour themes and Calm Mode |
 
-**Global flags:** `--provider <id>` · `--model <name>` · `--mode auto|freehand|structured` · `-C/--workdir <dir>` · `--data-dir <dir>` (`ARH_HOME`) · `--user <id>` · `--plain` · `--no-persist` (session-only in-memory state; persistence is on by default).
+**Global flags:** `--provider <id>` · `--model <name>` · `--mode auto|freehand|structured` · `--sandbox host|docker|opensandbox` · `--sandbox-image <img >` · `--sandbox-network <bridge|none|host>` · `-C/--workdir <dir>` · `--data-dir <dir>` (`ARH_HOME`) · `--user <id>` · `--plain` · `--no-persist` (session-only in-memory state; persistence is on by default).
 
 ### Terminal UI: slash commands
 
@@ -279,7 +279,7 @@ Tips: say what "done" means (`...and the tests pass`), name files when you know 
 | Context & cost | `/context` · `/compact [focus]` · `/cost` (tokens, cache %, spend, latency) · `/clear` |
 | Knowledge | `/memory [query\|add <text>]` · `/learn <rule>` · `/skills` · `/probes` · `/optimize [dry-run]` |
 | Sessions | `/sessions [save\|resume\|delete <tag>]` · `/export [path]` · `/search <query>` · `/copy [last\|code]` · `/tab [new\|next\|close\|<name>]` |
-| System | `/tools` · `/mcp` · `/agents` · `/mode auto\|freehand\|structured` · `/approve` · `/deny` · `/bench` · `/help` · `/quit` |
+| System | `/tools` · `/mcp` · `/agents` · `/mode auto\|freehand\|structured` · `/sandbox [host\|docker\|opensandbox] [image]` · `/approve` · `/deny` · `/bench` · `/help` · `/quit` |
 | Look | `/layout minimal\|studio` · `/view live\|table\|board\|gallery` · `/skin` · `/calm` · `/demo` |
 
 ### Terminal UI: keys
@@ -342,6 +342,9 @@ Skills are short, versioned Markdown rule sets injected into the prompt when a t
 | `ARH_MEMORY_RECALL=off` | Stop attaching recalled memories to task messages (default on; chit-chat never gets them). |
 | `ARH_MEMORY_BUDGET=<tokens>` | Token budget for recalled memories per message (default 400). |
 | `ARH_MEMORY_HOLDOUT=0.1` | Withhold relevant memories on ~10% of task runs, a fair control group for `arh memory impact` (default 0, max 0.5). |
+| `ARH_SKILLS=off` | Suppress SkillStore injection for baseline vs SkillOpt-promoted A/B benchmark runs (default on). |
+| `ARH_SANDBOX=host\|docker\|opensandbox` | Workspace command execution backend (`host` default; `docker` binds `<workdir>` at `/workspace` in an isolated session container; `opensandbox` uses `OPENSANDBOX_URL`). |
+| `ARH_SANDBOX_IMAGE=<image>` | Container image for `docker`/`opensandbox` workspace mode (default `python:3.12-slim`). |
 | `ARH_HOME` | Data directory (SQLite state, memory graph, skills, prefs, replay worlds). |
 | `ARH_GIT` | Path to `git` if it is not on `PATH`. |
 
@@ -350,17 +353,20 @@ See what ARH sends per turn on each route:
 
 ## Benchmarking
 
-- **Your own tasks:** `arh bench --suite real --file tasks.jsonl --out report.json`. Each task has a
-  `prompt`, fixture `files` or a `repo_dir`, and a `verify_cmd` whose exit code decides pass/fail.
-  The report includes pass rate, turns, tool calls, tokens, cost and latency.
-- **Fair comparisons:** run the same model and tasks through each harness; vary one thing at a time
-  (for example `ARH_TOOLS=lean` vs `ARH_TOOLS=full`) and report several attempts per task.
-- **Terminal-Bench / SWE-bench:** not wired up yet; it needs a Harbor agent adapter that runs
-  `arh run` inside each task container. Contributions welcome.
+- **Real coding tasks (ARH, Terminal-Bench & SWE-bench JSON/JSONL):**
+  `arh bench --suite real --file tasks.jsonl --attempts 3 --out report.json` (add `--sandbox docker` or `--sandbox opensandbox` for isolated container execution, using per-task `docker_image` when present).
+- **Paired A/B comparisons:** run the exact same model, tasks and attempt count across two harness arms:
+  `arh bench --suite ab --ab mode|memory|skills|tools --file tasks.jsonl --attempts 3 --out ab_report.json`
+  (`mode`: `structured` vs `freehand`; `memory`: `memory_off` vs `memory_on`; `skills`: `baseline_no_skills` vs `promoted_skills`; `tools`: `full_tools` vs `lean_tools`).
+- **Harbor (Terminal-Bench 2.0 / SWE-bench Verified):** use the built-in `BaseInstalledAgent` adapter in `harbor/`:
+  ```bash
+  harbor run -d terminal-bench@2.0 -m anthropic/claude-sonnet-4-5 -a harbor.arh_agent:ArhAgent --ak mode=freehand
+  python -m harbor.run_ab -d terminal-bench@2.0 -m anthropic/claude-sonnet-4-5 --axis mode
+  ```
 
 ## Security
 
-ARH runs commands and edits files **with your user's permissions** inside the working directory.
+By default (`--sandbox host`), ARH runs commands and edits files **with your user's permissions** inside the working directory. Pass `--sandbox docker` (or `/sandbox docker [image]` in the TUI before `/goal`) or `--sandbox opensandbox` to isolate `shell.exec` inside a resource-capped Linux session container with no host environment secrets forwarded.
 Actions are classified by risk and can require approval (`/approve`, `/deny`, Ctrl+Y/N); file, web
 and tool output is treated as data, not instructions. Run untrusted tasks inside a container or VM.
 

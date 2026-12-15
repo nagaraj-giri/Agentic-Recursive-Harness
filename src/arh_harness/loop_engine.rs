@@ -84,6 +84,9 @@ pub struct LoopConfig {
     pub stream_replies: bool,
     /// Nesting level: 0 for the main agent, 1 inside an `agent.task` sub-agent (which cannot nest).
     pub subagent_depth: usize,
+    /// Unattended/container benchmark mode (`--auto-approve`): auto-approves `Verdict::Ask`
+    /// while strictly enforcing `.arh/settings.json` `deny` rules and `pre_tool` hooks.
+    pub auto_approve_ask: bool,
 }
 
 impl Default for LoopConfig {
@@ -101,6 +104,7 @@ impl Default for LoopConfig {
             stuck_repeat_limit: 2,
             stream_replies: true,
             subagent_depth: 0,
+            auto_approve_ask: false,
         }
     }
 }
@@ -194,12 +198,14 @@ async fn gate_call(
     risk_map: &HashMap<String, Risk>,
     name: &str,
     args: &Value,
+    auto_approve_ask: bool,
 ) -> Option<std::result::Result<Outcome, Error>> {
     if name == "context.prune" {
         return None;
     }
     match settings.check(name, args) {
         Verdict::Deny(reason) => return Some(Ok(Outcome::Denied { reason })),
+        Verdict::Ask(_reason) if auto_approve_ask => {}
         Verdict::Ask(reason) => {
             let risk = risk_map.get(name).map(|r| format!("{r:?}").to_lowercase()).unwrap_or_else(|| "write".into());
             return Some(match rt.store.create_approval(cx.principal.job_id.as_deref(), &agent.id, name, args, &risk, &reason) {
@@ -552,7 +558,7 @@ pub async fn run_tool_loop(
         // 1. Permission rules + pre-tool hooks: some calls are decided before anything runs.
         let mut gates: Vec<Option<std::result::Result<Outcome, Error>>> = Vec::with_capacity(prepared.len());
         for (tc, args) in &prepared {
-            gates.push(gate_call(rt, &tool_agent, cx, &settings, &risk_map, &tc.name, args).await);
+            gates.push(gate_call(rt, &tool_agent, cx, &settings, &risk_map, &tc.name, args, cfg.auto_approve_ask).await);
         }
         // 2. Sub-agents: each runs in its own context; several in one turn run concurrently.
         let sub_idx: Vec<usize> = (0..prepared.len())

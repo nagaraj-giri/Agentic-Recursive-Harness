@@ -96,6 +96,7 @@ pub const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/models", "Switch model across connected providers only (Ctrl+P · /models [search])"),
     ("/model", "Show active model, or set it directly (/model <model-id>)"),
     ("/mode", "Switch FreeHand scaffolding mode (/mode auto|freehand|structured)"),
+    ("/sandbox", "Switch workspace execution backend (/sandbox [host|docker|opensandbox] [image])"),
     ("/tools", "List all registered OSAR/ARH tools and risk levels"),
     ("/mcp", "Inspect connected MCP servers and tools"),
     ("/agents", "List configured OSAR agents and roles"),
@@ -2645,6 +2646,47 @@ impl TuiApp {
                 let tab = self.tab();
                 let resolved = tab.mode.resolve(&tab.provider, &tab.model);
                 self.push_system(format!("Mode set to {:?} (active: {:?})", new_mode, resolved));
+            }
+            "/sandbox" => {
+                if arg.is_empty() {
+                    let cfg = self.harness.sandbox_config();
+                    let docker_ok = arh::arh_harness::docker_daemon_available();
+                    self.push_system(format!(
+                        "Workspace sandbox: {}\nDocker daemon: {}\nSwitch: `/sandbox host`, `/sandbox docker [image]`, or `/sandbox opensandbox [image]`",
+                        cfg.summary(),
+                        if docker_ok { "reachable" } else { "not detected" }
+                    ));
+                } else {
+                    let mut parts = arg.split_whitespace();
+                    let kind = parts.next().unwrap_or("");
+                    match arh::arh_harness::WorkspaceBackend::parse(kind) {
+                        Some(backend) => {
+                            let mut cfg = self.harness.sandbox_config();
+                            cfg.backend = backend;
+                            if let Some(img) = parts.next() {
+                                if !img.trim().is_empty() {
+                                    cfg.image = img.trim().to_string();
+                                }
+                            }
+                            let summary = cfg.summary();
+                            self.harness.set_sandbox(cfg);
+                            self.refresh_system_message("");
+                            let warn = if backend == arh::arh_harness::WorkspaceBackend::Docker
+                                && !arh::arh_harness::docker_daemon_available()
+                            {
+                                " (warning: local `docker` daemon was not detected; start Docker before running `shell.exec`)"
+                            } else {
+                                ""
+                            };
+                            self.push_system(format!("Workspace sandbox -> {summary}{warn}"));
+                        }
+                        None => {
+                            self.push_system(
+                                "Usage: `/sandbox [host|docker|opensandbox] [image]` (e.g. `/sandbox docker python:3.12-slim`)",
+                            );
+                        }
+                    }
+                }
             }
             "/tools" => {
                 let mut specs = self.harness.rt.tools.specs();
@@ -6197,7 +6239,7 @@ mod tests {
             "/tab", "/copy", "/search", "/demo", "/init", "/compact", "/compress",
             "/context", "/cost", "/stats", "/plan", "/undo", "/redo", "/diff", "/review",
             "/btw", "/sessions", "/chat", "/export", "/provider", "/models", "/model",
-            "/mode", "/tools", "/mcp", "/agents", "/skills", "/probes", "/memory",
+            "/mode", "/sandbox", "/tools", "/mcp", "/agents", "/skills", "/probes", "/memory",
             "/bench", "/clear", "/quit",
         ] {
             assert!(names.contains(&required), "missing slash command {required}");

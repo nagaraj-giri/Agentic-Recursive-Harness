@@ -2,6 +2,7 @@
 //! Runs JSON evaluation suites against live or scripted OSAR runtimes with deterministic assertions
 //! (`expect_contains`, `expect_not_contains`, `expect_status`, `max_ms`) and optional LLM-as-judge rubrics.
 pub mod bench;
+pub mod harbor;
 pub mod real_bench;
 pub mod replay;
 

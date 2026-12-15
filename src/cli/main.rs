@@ -91,6 +91,18 @@ struct Cli {
     #[arg(long, global = true)]
     plain: bool,
 
+    /// Workspace command execution backend: `host` (default), `docker`, or `opensandbox`
+    #[arg(long, env = "ARH_SANDBOX", global = true)]
+    sandbox: Option<String>,
+
+    /// Container image when `--sandbox docker|opensandbox` is active (default: `python:3.12-slim`)
+    #[arg(long, env = "ARH_SANDBOX_IMAGE", global = true)]
+    sandbox_image: Option<String>,
+
+    /// Docker container network mode (`bridge`, `none`, `host`)
+    #[arg(long, env = "ARH_SANDBOX_NETWORK", global = true)]
+    sandbox_network: Option<String>,
+
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -101,20 +113,38 @@ enum Cmd {
     Chat,
     /// Run a single prompt autonomously and exit
     Run {
-        /// Task or question for ARH
-        text: String,
+        /// Task or question for ARH (optional when `--prompt-file` is given)
+        text: Option<String>,
+        /// Read prompt instruction from a file (safe for multi-line SWE-bench / Harbor tasks)
+        #[arg(long, short = 'f')]
+        prompt_file: Option<PathBuf>,
+        /// Write structured `ArhRunReport` JSON telemetry (used by Harbor `populate_context_post_run` & CI)
+        #[arg(long, env = "ARH_RUN_REPORT")]
+        report: Option<PathBuf>,
+        /// Auto-approve external/risky commands for unattended container/CI runs (`.arh/settings.json` `deny` rules still apply)
+        #[arg(long, alias = "yes")]
+        auto_approve: bool,
+        /// Suppress SkillStore injection for baseline A/B benchmark runs
+        #[arg(long)]
+        no_skills: bool,
     },
-    /// Run ARH's benchmark suites (`ablation` 5-pillar suite or `real` Terminal/SWE-bench runner)
+    /// Run ARH's benchmark suites (`ablation`, `real` Terminal/SWE-bench runner, or `ab` paired A/B evaluator)
     Bench {
-        /// Suite to run: `ablation` (default, 5-pillar offline suite) or `real` (isolated coding tasks)
+        /// Suite to run: `ablation` (default, 5-pillar offline suite), `real` (isolated coding tasks), or `ab` (paired A/B evaluation)
         #[arg(long, default_value = "ablation")]
         suite: String,
-        /// Optional JSON/JSONL dataset file for `--suite real`
+        /// Optional JSON/JSONL dataset file (ARH, Terminal-Bench, or SWE-bench format) for `--suite real|ab`
         #[arg(long)]
         file: Option<PathBuf>,
         /// Optional path to write full JSON benchmark report
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Paired A/B axis (`mode`, `memory`, `skills`, `tools`); implies A/B evaluation when set
+        #[arg(long)]
+        ab: Option<String>,
+        /// Number of attempts per task (`pass@k`, default 1)
+        #[arg(long, default_value_t = 1)]
+        attempts: usize,
     },
     /// Inspect RRSI-governed skills and Harness² open-world verification probes
     Skills {
@@ -630,8 +660,8 @@ async fn main() {
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
-    if let Some(Cmd::Bench { suite, file, out }) = &cli.cmd {
-        if suite.eq_ignore_ascii_case("ablation") {
+    if let Some(Cmd::Bench { suite, file, out, ab, .. }) = &cli.cmd {
+        if suite.eq_ignore_ascii_case("ablation") && ab.is_none() {
             match arh::arh_eval::bench::run_full_benchmark().await {
                 Ok(rep) => {
                     println!("=== {} ===", rep.suite);
@@ -882,6 +912,29 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    if cli.sandbox.is_some() || cli.sandbox_image.is_some() || cli.sandbox_network.is_some() {
+        let mut scfg = h.sandbox_config();
+        if let Some(raw) = &cli.sandbox {
+            match arh::arh_harness::WorkspaceBackend::parse(raw) {
+                Some(b) => scfg.backend = b,
+                None => {
+                    eprintln!("arh: invalid `--sandbox {raw}` (expected `host`, `docker`, or `opensandbox`)");
+                    std::process::exit(1);
+                }
+            }
+        }
+        if let Some(img) = &cli.sandbox_image {
+            if !img.trim().is_empty() {
+                scfg.image = img.trim().to_string();
+            }
+        }
+        if let Some(net) = &cli.sandbox_network {
+            if !net.trim().is_empty() {
+                scfg.network = net.trim().to_string();
+            }
+        }
+        h.set_sandbox(scfg);
+    }
 
     match &cli.cmd {
         None | Some(Cmd::Chat) => {
@@ -904,7 +957,7 @@ async fn main() {
             }
         }
         Some(Cmd::Tasks { .. }) | Some(Cmd::Skin { .. }) | Some(Cmd::Attach { .. }) => unreachable!(),
-        Some(Cmd::Bench { suite, file, out }) => {
+        Some(Cmd::Bench { suite, file, out, ab, attempts }) => {
             let tasks = match file {
                 Some(p) => match arh::arh_eval::real_bench::load_tasks_file(p) {
                     Ok(t) => t,
@@ -916,50 +969,179 @@ async fn main() {
                 None => arh::arh_eval::real_bench::builtin_mini_suite(),
             };
             let (agent, native) = resolve_agent(&cli, &h);
-            println!(
-                "Running Real-World Coding Benchmark ({} task(s)) with provider={} model={}…\n",
-                tasks.len(),
-                agent.provider,
-                if agent.model.is_empty() { "default" } else { &agent.model }
-            );
-            match arh::arh_eval::real_bench::run_real_benchmark(
-                &h,
-                &agent,
-                &cli.user,
-                native,
-                cli.mode.into(),
-                suite,
-                &tasks,
-            )
-            .await
-            {
-                Ok(rep) => {
-                    println!(
-                        "Result: {}/{} passed ({:.1}%) in {}ms\n",
-                        rep.passed,
-                        rep.total,
-                        rep.pass_rate * 100.0,
-                        rep.total_elapsed_ms
-                    );
-                    for r in &rep.results {
-                        let badge = if r.passed { "PASS" } else { "FAIL" };
-                        println!(
-                            "[{badge}] {:<26} turns={} tools={} tok={} cost=${:.4} ({}ms)",
-                            r.id, r.turns, r.tool_calls, r.tokens, r.cost_usd, r.elapsed_ms
-                        );
+            let run_ab = suite.eq_ignore_ascii_case("ab") || ab.is_some();
+            if run_ab {
+                let axis = ab.as_deref().unwrap_or("mode");
+                let (arm_a, arm_b) = match arh::arh_eval::harbor::ab_preset_arms(axis, cli.mode.into()) {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        eprintln!("arh bench: {e}");
+                        std::process::exit(1);
                     }
-                    if let Some(p) = out {
-                        let _ = std::fs::write(p, serde_json::to_string_pretty(&rep).unwrap());
-                        println!("Saved JSON report to {}", p.display());
+                };
+                println!(
+                    "Running Paired A/B Benchmark [axis={axis}: {} vs {}] ({} task(s), k={}, sandbox={}) with provider={} model={}…\n",
+                    arm_a.name,
+                    arm_b.name,
+                    tasks.len(),
+                    attempts.max(&1),
+                    h.sandbox_config().backend,
+                    agent.provider,
+                    if agent.model.is_empty() { "default" } else { &agent.model }
+                );
+                match arh::arh_eval::harbor::run_ab_benchmark(
+                    &h,
+                    &agent,
+                    &cli.user,
+                    native,
+                    axis,
+                    &arm_a,
+                    &arm_b,
+                    &tasks,
+                    *attempts,
+                )
+                .await
+                {
+                    Ok(rep) => {
+                        println!(
+                            "Arm A ({:<18}): {}/{} passed ({:.1}% pass@{}, {:.1}% pass@1) · avg {:.1} turns · {:.0} tok · ${:.4}",
+                            rep.arm_a.name,
+                            rep.arm_a.passed,
+                            rep.arm_a.total,
+                            rep.arm_a.pass_rate * 100.0,
+                            rep.attempts_per_task,
+                            rep.arm_a.pass_at_1 * 100.0,
+                            rep.arm_a.avg_turns,
+                            rep.arm_a.avg_tokens,
+                            rep.arm_a.total_cost_usd
+                        );
+                        println!(
+                            "Arm B ({:<18}): {}/{} passed ({:.1}% pass@{}, {:.1}% pass@1) · avg {:.1} turns · {:.0} tok · ${:.4}",
+                            rep.arm_b.name,
+                            rep.arm_b.passed,
+                            rep.arm_b.total,
+                            rep.arm_b.pass_rate * 100.0,
+                            rep.attempts_per_task,
+                            rep.arm_b.pass_at_1 * 100.0,
+                            rep.arm_b.avg_turns,
+                            rep.arm_b.avg_tokens,
+                            rep.arm_b.total_cost_usd
+                        );
+                        println!(
+                            "Lift ({} - {}): {:+.1} pts pass@{} ({:+.1} pts pass@1) · {:+.0} avg tok · ${:+.4} · B wins={} / A wins={} / ties={}\n",
+                            rep.arm_b.name,
+                            rep.arm_a.name,
+                            rep.lift_pass_rate_pts,
+                            rep.attempts_per_task,
+                            rep.lift_pass_at_1_pts,
+                            rep.delta_avg_tokens,
+                            rep.delta_total_cost_usd,
+                            rep.b_wins,
+                            rep.a_wins,
+                            rep.ties
+                        );
+                        for t in &rep.tasks {
+                            println!(
+                                "  {:<28} A={}  B={}  [{:<14}]  dtok={:+}  dms={:+}",
+                                t.id,
+                                if t.arm_a_passed { "PASS" } else { "FAIL" },
+                                if t.arm_b_passed { "PASS" } else { "FAIL" },
+                                t.outcome,
+                                t.delta_tokens,
+                                t.delta_elapsed_ms
+                            );
+                        }
+                        if let Some(p) = out {
+                            let _ = std::fs::write(p, serde_json::to_string_pretty(&rep).unwrap());
+                            println!("\nSaved A/B JSON report to {}", p.display());
+                        }
+                    }
+                    Err(e) => {
+                        h.shutdown_containers().await;
+                        eprintln!("arh bench --suite ab: {e}");
+                        std::process::exit(1);
                     }
                 }
-                Err(e) => {
-                    eprintln!("arh bench --suite real: {e}");
-                    std::process::exit(1);
+            } else {
+                println!(
+                    "Running Real-World Coding Benchmark ({} task(s), k={}, sandbox={}) with provider={} model={}…\n",
+                    tasks.len(),
+                    attempts.max(&1),
+                    h.sandbox_config().backend,
+                    agent.provider,
+                    if agent.model.is_empty() { "default" } else { &agent.model }
+                );
+                match arh::arh_eval::real_bench::run_real_benchmark_with_attempts(
+                    &h,
+                    &agent,
+                    &cli.user,
+                    native,
+                    cli.mode.into(),
+                    suite,
+                    &tasks,
+                    *attempts,
+                )
+                .await
+                {
+                    Ok(rep) => {
+                        println!(
+                            "Result: {}/{} passed ({:.1}% pass@{}, {:.1}% pass@1) in {}ms\n",
+                            rep.passed,
+                            rep.total,
+                            rep.pass_rate * 100.0,
+                            rep.attempts_per_task,
+                            rep.pass_at_1 * 100.0,
+                            rep.total_elapsed_ms
+                        );
+                        for r in &rep.results {
+                            let badge = if r.passed { "PASS" } else { "FAIL" };
+                            println!(
+                                "[{badge}] {:<26} ({}/{}) turns={} tools={} tok={} cost=${:.4} ({}ms)",
+                                r.id, r.successes, r.attempts, r.turns, r.tool_calls, r.tokens, r.cost_usd, r.elapsed_ms
+                            );
+                        }
+                        if let Some(p) = out {
+                            let _ = std::fs::write(p, serde_json::to_string_pretty(&rep).unwrap());
+                            println!("Saved JSON report to {}", p.display());
+                        }
+                    }
+                    Err(e) => {
+                        h.shutdown_containers().await;
+                        eprintln!("arh bench --suite real: {e}");
+                        std::process::exit(1);
+                    }
                 }
             }
         }
-        Some(Cmd::Run { text }) => {
+        Some(Cmd::Run {
+            text,
+            prompt_file,
+            report,
+            auto_approve,
+            no_skills,
+        }) => {
+            let prompt_text = match (text, prompt_file) {
+                (_, Some(p)) => match std::fs::read_to_string(p) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("arh run: failed to read `--prompt-file {}`: {e}", p.display());
+                        std::process::exit(1);
+                    }
+                },
+                (Some(t), None) => t.clone(),
+                (None, None) => {
+                    eprintln!("arh run: provide a task string (`arh run \"<task>\"`) or `--prompt-file <path>`.");
+                    std::process::exit(1);
+                }
+            };
+            if *auto_approve {
+                h.set_auto_approve(true);
+            }
+            if *no_skills {
+                let mut ov = h.overrides();
+                ov.skills_enabled = Some(false);
+                h.set_overrides(ov);
+            }
             let (agent, native) = resolve_agent(&cli, &h);
             if agent.provider.is_empty() {
                 eprintln!("arh run: no provider selected yet. Select one with `arh providers use <provider> [model]`, pass `--provider <id> [--model <m>]`, or press Ctrl+P in `arh`.");
@@ -976,14 +1158,15 @@ async fn main() {
                 );
                 std::process::exit(1);
             }
+            let mode: HarnessMode = cli.mode.into();
             match h
                 .run_prompt(
-                    text,
+                    &prompt_text,
                     &agent,
                     &cli.user,
                     Some(workdir),
                     native,
-                    cli.mode.into(),
+                    mode,
                     &print_think,
                     &|chunk| {
                         print!("{chunk}");
@@ -994,6 +1177,15 @@ async fn main() {
             {
                 Ok(res) => {
                     println!();
+                    if let Some(rp) = report {
+                        let rep_obj = arh::arh_eval::harbor::ArhRunReport::from_loop_result(&h, &agent, mode, &res);
+                        if let Some(parent) = rp.parent() {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                        if let Ok(js) = serde_json::to_string_pretty(&rep_obj) {
+                            let _ = std::fs::write(rp, js);
+                        }
+                    }
                     if !res.approvals_pending.is_empty() {
                         eprintln!(
                             "Pending approvals: {} (run `arh approvals --approve <id>`)",
@@ -1003,10 +1195,22 @@ async fn main() {
                     // Spans are buffered and flushed by a 1s background loop; a one-shot run
                     // exits before that tick, so write them now or traces/`osar.db` lose the run.
                     h.rt.tel.flush().await;
+                    h.shutdown_containers().await;
                 }
                 Err(e) => {
-                    eprintln!("arh run: {e}");
+                    let msg = e.to_string();
+                    if let Some(rp) = report {
+                        let rep_obj = arh::arh_eval::harbor::ArhRunReport::from_error(&h, &agent, mode, &msg);
+                        if let Some(parent) = rp.parent() {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                        if let Ok(js) = serde_json::to_string_pretty(&rep_obj) {
+                            let _ = std::fs::write(rp, js);
+                        }
+                    }
+                    eprintln!("arh run: {msg}");
                     h.rt.tel.flush().await; // process::exit skips destructors
+                    h.shutdown_containers().await;
                     std::process::exit(1);
                 }
             }
@@ -1519,6 +1723,20 @@ async fn main() {
             println!("ok   runtime state: {} ({})", h.rt.store.kind(), if durable { "durable — survives restarts" } else { "in-memory for this session" });
             println!("ok   memory engine: arh-memory ({} + temporal graph)", if durable { "SQLite FTS5" } else { "in-memory hybrid search" });
             println!("ok   code mode sandbox: osar-sandbox (Boa JS/TS VM)");
+            let scfg = h.sandbox_config();
+            let docker_ok = arh::arh_harness::docker_daemon_available();
+            println!(
+                "ok   workspace sandbox: {} (docker daemon: {})",
+                scfg.summary(),
+                if docker_ok { "reachable" } else { "not detected" }
+            );
+            let harbor_ok = workdir.join("harbor").join("arh_agent.py").exists();
+            println!(
+                "{} Harbor adapter: {}",
+                if harbor_ok { "ok  " } else { "--  " },
+                if harbor_ok { "harbor/arh_agent.py ready" } else { "not in current workdir" }
+            );
         }
     }
+    h.shutdown_containers().await;
 }

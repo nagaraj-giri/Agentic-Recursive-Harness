@@ -65,54 +65,125 @@ impl OpenSandboxClient {
         false
     }
 
-    /// Create an ephemeral sandbox container, execute a command via `execd`, and destroy it.
-    pub async fn run_ephemeral(&self, image: Option<&str>, command: &str, timeout_secs: u64) -> ContainerExecResult {
+    /// Create a persistent session sandbox container and return its `sandbox_id`.
+    pub async fn create_sandbox(&self, image: Option<&str>, timeout_secs: u64) -> std::result::Result<String, String> {
         let base = self.cfg.base_url.trim_end_matches('/');
         let img = image.filter(|s| !s.trim().is_empty()).unwrap_or(&self.cfg.default_image);
+        let ttl = timeout_secs.clamp(60, 7_200);
         let create_body = json!({
             "image": { "uri": img },
-            "timeout": timeout_secs.clamp(10, 300),
-            "entrypoint": ["sleep", "300"]
+            "timeout": ttl,
+            "entrypoint": ["sleep", ttl.to_string()]
         });
-        let created = match self.auth(self.http.post(format!("{base}/v1/sandboxes"))).json(&create_body).timeout(Duration::from_secs(30)).send().await {
-            Ok(r) if r.status().is_success() => match r.json::<Value>().await {
-                Ok(v) => v,
-                Err(e) => return ContainerExecResult { ok: false, exit_code: -1, stdout: String::new(), stderr: String::new(), sandbox_id: None, error: Some(format!("bad OpenSandbox create JSON: {e}")) },
-            },
+        let created = match self
+            .auth(self.http.post(format!("{base}/v1/sandboxes")))
+            .json(&create_body)
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r
+                .json::<Value>()
+                .await
+                .map_err(|e| format!("bad OpenSandbox create JSON: {e}"))?,
             Ok(r) => {
                 let st = r.status();
                 let body = r.text().await.unwrap_or_default();
-                return ContainerExecResult { ok: false, exit_code: -1, stdout: String::new(), stderr: String::new(), sandbox_id: None, error: Some(format!("OpenSandbox create HTTP {st}: {}", body.chars().take(300).collect::<String>())) };
+                return Err(format!(
+                    "OpenSandbox create HTTP {st}: {}",
+                    body.chars().take(300).collect::<String>()
+                ));
             }
-            Err(e) => return ContainerExecResult { ok: false, exit_code: -1, stdout: String::new(), stderr: String::new(), sandbox_id: None, error: Some(format!("OpenSandbox unreachable at {base}: {e}")) },
+            Err(e) => return Err(format!("OpenSandbox unreachable at {base}: {e}")),
         };
-        let sid = created["id"].as_str().unwrap_or("").to_string();
+        let sid = created["id"].as_str().unwrap_or("").trim().to_string();
         if sid.is_empty() {
-            return ContainerExecResult { ok: false, exit_code: -1, stdout: String::new(), stderr: String::new(), sandbox_id: None, error: Some("OpenSandbox did not return sandbox id".into()) };
+            return Err("OpenSandbox did not return sandbox id".into());
         }
-        let exec_url = format!("{base}/v1/sandboxes/{sid}/commands");
-        let exec_res = self.auth(self.http.post(&exec_url))
-            .json(&json!({"command": command, "timeout": timeout_secs.clamp(5, 180)}))
-            .timeout(Duration::from_secs(timeout_secs.clamp(10, 200)))
-            .send().await;
+        Ok(sid)
+    }
 
-        // Always clean up ephemeral container
-        let _ = self.auth(self.http.delete(format!("{base}/v1/sandboxes/{sid}"))).timeout(Duration::from_secs(10)).send().await;
+    /// Execute a command inside an existing OpenSandbox container without tearing it down.
+    pub async fn exec_in_sandbox(&self, sandbox_id: &str, command: &str, timeout_secs: u64) -> ContainerExecResult {
+        let base = self.cfg.base_url.trim_end_matches('/');
+        let exec_url = format!("{base}/v1/sandboxes/{sandbox_id}/commands");
+        let cmd_timeout = timeout_secs.clamp(1, 3_600);
+        let exec_res = self
+            .auth(self.http.post(&exec_url))
+            .json(&json!({"command": command, "timeout": cmd_timeout}))
+            .timeout(Duration::from_secs(cmd_timeout.saturating_add(15)))
+            .send()
+            .await;
 
         match exec_res {
             Ok(r) if r.status().is_success() => {
                 let v: Value = r.json().await.unwrap_or_default();
                 let code = v["exit_code"].as_i64().or_else(|| v["exitCode"].as_i64()).unwrap_or(0);
-                let stdout = v["stdout"].as_str().unwrap_or("").chars().take(32_768).collect();
-                let stderr = v["stderr"].as_str().unwrap_or("").chars().take(8_192).collect();
-                ContainerExecResult { ok: code == 0, exit_code: code, stdout, stderr, sandbox_id: Some(sid), error: None }
+                let stdout = v["stdout"].as_str().unwrap_or("").chars().take(65_536).collect();
+                let stderr = v["stderr"].as_str().unwrap_or("").chars().take(16_384).collect();
+                ContainerExecResult {
+                    ok: code == 0,
+                    exit_code: code,
+                    stdout,
+                    stderr,
+                    sandbox_id: Some(sandbox_id.to_string()),
+                    error: None,
+                }
             }
             Ok(r) => {
                 let st = r.status();
                 let body = r.text().await.unwrap_or_default();
-                ContainerExecResult { ok: false, exit_code: -1, stdout: String::new(), stderr: String::new(), sandbox_id: Some(sid), error: Some(format!("OpenSandbox exec HTTP {st}: {}", body.chars().take(300).collect::<String>())) }
+                ContainerExecResult {
+                    ok: false,
+                    exit_code: -1,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    sandbox_id: Some(sandbox_id.to_string()),
+                    error: Some(format!(
+                        "OpenSandbox exec HTTP {st}: {}",
+                        body.chars().take(300).collect::<String>()
+                    )),
+                }
             }
-            Err(e) => ContainerExecResult { ok: false, exit_code: -1, stdout: String::new(), stderr: String::new(), sandbox_id: Some(sid), error: Some(format!("OpenSandbox exec error: {e}")) },
+            Err(e) => ContainerExecResult {
+                ok: false,
+                exit_code: -1,
+                stdout: String::new(),
+                stderr: String::new(),
+                sandbox_id: Some(sandbox_id.to_string()),
+                error: Some(format!("OpenSandbox exec error: {e}")),
+            },
         }
+    }
+
+    /// Destroy an existing OpenSandbox container.
+    pub async fn destroy_sandbox(&self, sandbox_id: &str) -> bool {
+        let base = self.cfg.base_url.trim_end_matches('/');
+        self.auth(self.http.delete(format!("{base}/v1/sandboxes/{sandbox_id}")))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false)
+    }
+
+    /// Create an ephemeral sandbox container, execute a command via `execd`, and destroy it.
+    pub async fn run_ephemeral(&self, image: Option<&str>, command: &str, timeout_secs: u64) -> ContainerExecResult {
+        let sid = match self.create_sandbox(image, timeout_secs.clamp(10, 300)).await {
+            Ok(id) => id,
+            Err(err) => {
+                return ContainerExecResult {
+                    ok: false,
+                    exit_code: -1,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    sandbox_id: None,
+                    error: Some(err),
+                };
+            }
+        };
+        let res = self.exec_in_sandbox(&sid, command, timeout_secs.clamp(5, 180)).await;
+        let _ = self.destroy_sandbox(&sid).await;
+        res
     }
 }

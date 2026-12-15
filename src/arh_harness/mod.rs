@@ -13,6 +13,7 @@
 //!   tool batches, deterministic prompt caching, and pure-Rust Boa Code Mode (`code.exec`).
 pub mod capability;
 pub mod codemode;
+pub mod container_ws;
 pub mod context;
 pub mod lessons;
 pub mod diagnostics;
@@ -29,6 +30,10 @@ pub mod workspace_tools;
 pub mod worktree;
 
 pub use codemode::{register_codemode_tools, register_memory_tools, ArhMemoryAdapter};
+pub use container_ws::{
+    docker_daemon_available, ContainerWorkspacePool, WorkspaceBackend, WorkspaceSandboxConfig,
+    CONTAINER_MOUNT_ROOT, DEFAULT_CONTAINER_IMAGE,
+};
 pub use context::{
     classify_failure, context_prune_tool_spec, estimate_tokens, extract_work_text,
     format_resource_meter, format_rich_resource_meter, freehand_system_prompt, is_frontier_model,
@@ -51,21 +56,37 @@ pub use skill_opt::{
 };
 pub use snapshot::{find_git_bin, SnapshotKind, WorkspaceSnapshot};
 pub use tasks::{register_task_tools, SubTask, TaskGraph, TaskItem, TaskStatus};
-pub use workspace_tools::register_workspace_tools;
+pub use workspace_tools::{register_workspace_tools, register_workspace_tools_with};
 pub use worktree::{WorktreeHandle, WorktreeManager};
 
 use crate::osar_core::{Agent, Ctx, LlmRequest, Message, Principal, Result};
 use crate::osar_runtime::{Config, Runtime};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, RwLock,
+};
+
+/// Scoped per-harness execution overrides for controlled A/B evaluations without mutating process env vars.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HarnessOverrides {
+    pub tool_profile: Option<ToolProfile>,
+    pub memory_recall: Option<bool>,
+    pub memory_holdout: Option<f64>,
+    pub skills_enabled: Option<bool>,
+}
 
 /// High-level ARH Harness handle combining OSAR `Runtime`, `crate::arh_memory::MemoryEngine`,
-/// and RRSI-governed `SkillStore`.
+/// RRSI-governed `SkillStore`, and optional container workspace isolation (`docker` / `opensandbox`).
 pub struct Harness {
     pub rt: Arc<Runtime>,
     pub mem: Arc<crate::arh_memory::MemoryEngine>,
     pub skills: Arc<SkillStore>,
     pub data_dir: PathBuf,
+    pub sandbox: Arc<RwLock<WorkspaceSandboxConfig>>,
+    pub containers: Arc<ContainerWorkspacePool>,
+    pub auto_approve: Arc<AtomicBool>,
+    pub overrides: Arc<RwLock<HarnessOverrides>>,
 }
 
 impl Harness {
@@ -116,17 +137,99 @@ impl Harness {
             .build()
             .await?;
 
+        let initial_sandbox = WorkspaceSandboxConfig::from_env();
+        let env_auto = std::env::var("ARH_AUTO_APPROVE")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+            .unwrap_or(false);
+        let sandbox = Arc::new(RwLock::new(initial_sandbox.clone()));
+        let containers = Arc::new(ContainerWorkspacePool::new());
+        let auto_approve = Arc::new(AtomicBool::new(env_auto));
+
         register_codemode_tools(&rt);
         register_memory_tools(&rt, mem.clone());
-        register_workspace_tools(&rt);
+        register_workspace_tools_with(&rt, sandbox.clone(), containers.clone());
         register_task_tools(&rt);
 
-        Ok(Arc::new(Self {
+        let h = Arc::new(Self {
             rt,
             mem,
             skills,
             data_dir,
-        }))
+            sandbox,
+            containers,
+            auto_approve,
+            overrides: Arc::new(RwLock::new(HarnessOverrides::default())),
+        });
+        if initial_sandbox.backend.is_container() {
+            h.sync_container_policy(true);
+        }
+        if env_auto {
+            h.set_auto_approve(true);
+        }
+        Ok(h)
+    }
+
+    pub fn sandbox_config(&self) -> WorkspaceSandboxConfig {
+        self.sandbox.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_sandbox(&self, cfg: WorkspaceSandboxConfig) {
+        let is_container = cfg.backend.is_container();
+        *self.sandbox.write().unwrap_or_else(|e| e.into_inner()) = cfg;
+        self.sync_container_policy(is_container);
+    }
+
+    fn sync_container_policy(&self, is_container: bool) {
+        let mut pol = self.rt.tools.policy.write().unwrap_or_else(|e| e.into_inner());
+        pol.auto_approve
+            .retain(|(a, p)| !(a == "__container__" || (a == "*" && (p == "shell.exec" || p == "code.run") && !self.is_auto_approve())));
+        if is_container {
+            pol.auto_approve.push(("*".into(), "shell.exec".into()));
+            pol.auto_approve.push(("*".into(), "code.run".into()));
+        }
+    }
+
+    pub fn is_auto_approve(&self) -> bool {
+        self.auto_approve.load(Ordering::Relaxed)
+    }
+
+    /// Enable or disable unattended auto-approval (for CI, Harbor containers, and `arh bench`),
+    /// while `.arh/settings.json` `deny` rules and `pre_tool` hooks remain strictly enforced.
+    pub fn set_auto_approve(&self, enabled: bool) {
+        self.auto_approve.store(enabled, Ordering::Relaxed);
+        let mut pol = self.rt.tools.policy.write().unwrap_or_else(|e| e.into_inner());
+        pol.auto_approve.retain(|(a, p)| !(a == "*" && p == "*"));
+        if enabled {
+            pol.auto_approve.push(("*".into(), "*".into()));
+        }
+    }
+
+    pub fn overrides(&self) -> HarnessOverrides {
+        self.overrides.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_overrides(&self, ov: HarnessOverrides) {
+        *self.overrides.write().unwrap_or_else(|e| e.into_inner()) = ov;
+    }
+
+    pub fn skills_enabled(&self) -> bool {
+        if let Some(v) = self.overrides().skills_enabled {
+            return v;
+        }
+        !std::env::var("ARH_SKILLS")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "none"))
+            .unwrap_or(false)
+    }
+
+    pub fn active_tool_profile(&self, agent: &Agent, mode: HarnessMode) -> ToolProfile {
+        self.overrides()
+            .tool_profile
+            .unwrap_or_else(|| ToolProfile::Auto.resolve(mode, &agent.provider, &agent.model))
+    }
+
+    /// Tear down any active session containers (`docker` / `opensandbox`).
+    pub async fn shutdown_containers(&self) {
+        self.containers.shutdown_all().await;
     }
 
     /// Build the adaptive system prompt (FreeHand ~180w for frontier models, Structured for standard/local)
@@ -145,12 +248,15 @@ impl Harness {
         let resolved = mode.resolve(&agent.provider, &agent.model);
         let tools = self.tools_for(agent, mode);
         let probes = workdir.map(detect_open_world_probes).unwrap_or_default();
-        let active_skills: Vec<Skill> = self
-            .skills
-            .retrieve(prompt, 2, 320)
-            .into_iter()
-            .filter(|s| skill_opt::skill_fits_tools(s, &tools))
-            .collect();
+        let active_skills: Vec<Skill> = if !self.skills_enabled() {
+            vec![]
+        } else {
+            self.skills
+                .retrieve(prompt, 2, 320)
+                .into_iter()
+                .filter(|s| skill_opt::skill_fits_tools(s, &tools))
+                .collect()
+        };
         let skills_block: String = active_skills
             .iter()
             .map(Skill::render_compact)
@@ -182,13 +288,24 @@ impl Harness {
                 context::structured_system_prompt_with(workdir, &probes, &skills_block, &profile, &tools, &scaffolds)
             }
         };
-        prompt_text
+        let sbx = self.sandbox_config();
+        if sbx.backend.is_container() {
+            prompt_text.replace(
+                "Commands run with the user's permissions inside this workspace.",
+                &format!(
+                    "Commands in `shell.exec` run inside an isolated Linux container ({}, image `{}`, POSIX `sh`) with this workspace mounted at `/workspace`.",
+                    sbx.backend, sbx.image
+                ),
+            )
+        } else {
+            prompt_text
+        }
     }
 
     /// The tools this agent gets, by profile (`ARH_TOOLS` env overrides). Every entry point
     /// (`arh run`, REPL, TUI, `arh serve`) must use this so the prompt and the tool list agree.
     pub fn tools_for(&self, agent: &Agent, mode: HarnessMode) -> Vec<crate::osar_core::ToolSpec> {
-        let profile = ToolProfile::Auto.resolve(mode, &agent.provider, &agent.model);
+        let profile = self.active_tool_profile(agent, mode);
         let mut tools = profile.filter(self.rt.tools.specs());
         if !tools.iter().any(|t| t.name == "context.prune") {
             tools.push(context_prune_tool_spec());
@@ -239,6 +356,24 @@ impl Harness {
         on_think: &(dyn Fn(String, &str) + Send + Sync),
         on_chunk: &(dyn Fn(String) + Send + Sync),
     ) -> Result<LoopResult> {
+        self.run_prompt_for_job(prompt, agent, user_id, None, workdir, native_tools, mode, on_think, on_chunk)
+            .await
+    }
+
+    /// Run a prompt bound to an explicit `job_id` (shares stateful shell / container session with verifiers).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_prompt_for_job(
+        &self,
+        prompt: &str,
+        agent: &Agent,
+        user_id: &str,
+        job_id: Option<String>,
+        workdir: Option<PathBuf>,
+        native_tools: bool,
+        mode: HarnessMode,
+        on_think: &(dyn Fn(String, &str) + Send + Sync),
+        on_chunk: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<LoopResult> {
         let sys = self.build_system_prompt(prompt, agent, workdir.as_deref(), mode);
         let req = LlmRequest {
             messages: vec![Message::system(sys), Message::user(prompt)],
@@ -247,8 +382,10 @@ impl Harness {
             timeout_secs: Some(900),
             ..Default::default()
         };
+        let mut principal = Principal::user(user_id);
+        principal.job_id = job_id;
         let cx = Ctx {
-            principal: Principal::user(user_id),
+            principal,
             workdir,
             ..Default::default()
         };
@@ -260,6 +397,7 @@ impl Harness {
                 agent.tools.clone()
             },
             native_tools,
+            auto_approve_ask: self.is_auto_approve(),
             ..Default::default()
         };
         self.run_with_memory(prompt, agent, &cx, req, cfg, &NoopToolHook, on_think, on_chunk).await

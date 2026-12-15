@@ -177,7 +177,12 @@ impl Harness {
     /// Recall memories relevant to a task message (spec v2 Phase 3 "retrieve relevant memories
     /// into task context"). Chit-chat gets nothing and is not measured.
     pub async fn memory_context(&self, prompt: &str) -> MemoryContext {
-        if env_flag_off("ARH_MEMORY_RECALL") || context::is_conversational(prompt) || prompt.trim().is_empty() {
+        let ov = self.overrides();
+        let recall_off = match ov.memory_recall {
+            Some(enabled) => !enabled,
+            None => env_flag_off("ARH_MEMORY_RECALL"),
+        };
+        if recall_off || context::is_conversational(prompt) || prompt.trim().is_empty() {
             return MemoryContext::default();
         }
         let budget = std::env::var("ARH_MEMORY_BUDGET")
@@ -195,7 +200,7 @@ impl Harness {
         }
         mc.ids = hits.iter().map(|h| h.node.id.clone()).collect();
         mc.reasons = hits.iter().map(|h| h.reason.clone()).collect();
-        let p = holdout_fraction();
+        let p = ov.memory_holdout.map(|v| v.clamp(0.0, 1.0)).unwrap_or_else(holdout_fraction);
         if p > 0.0 && rand::random::<f64>() < p {
             mc.held_out = true;
             return mc;

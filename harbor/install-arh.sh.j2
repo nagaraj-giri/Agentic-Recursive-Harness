@@ -1,0 +1,43 @@
+#!/bin/bash
+set -euo pipefail
+
+# Harbor container installer for ARH (`arh`).
+# Fast path: use prebuilt Linux x86_64/arm64 binary if staged at /opt/arh/arh or $ARH_PREBUILT_URL.
+# Fallback: install Rust toolchain and build from Git repository at locked revision.
+
+if command -v arh >/dev/null 2>&1; then
+    echo "arh already installed: $(command -v arh)"
+    exit 0
+fi
+
+if [ -x /opt/arh/arh ]; then
+    install -m 0755 /opt/arh/arh /usr/local/bin/arh
+    echo "Installed prebuilt /opt/arh/arh -> /usr/local/bin/arh"
+    exit 0
+fi
+
+{% if prebuilt_url %}
+curl -fsSL "{{ prebuilt_url }}" -o /usr/local/bin/arh
+chmod +x /usr/local/bin/arh
+exit 0
+{% endif %}
+
+export DEBIAN_FRONTEND=noninteractive
+if command -v apt-get >/dev/null 2>&1; then
+    apt-get update -qq
+    apt-get install -y -qq --no-install-recommends curl ca-certificates git build-essential pkg-config
+fi
+
+if ! command -v cargo >/dev/null 2>&1; then
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+
+REPO_URL="{{ repo_url | default('https://github.com/nagaraj-giri/Agentic-Recursive-Harness.git') }}"
+{% if git_rev %}
+cargo install --git "$REPO_URL" --rev "{{ git_rev }}" --locked --root /usr/local
+{% else %}
+cargo install --git "$REPO_URL" --locked --root /usr/local
+{% endif %}
+
+arh --version

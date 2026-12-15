@@ -9,3 +9,6 @@ Thumbs.db
 
 # per-workspace ARH state (task boards, sessions)
 .arh/
+
+__pycache__/
+*.pyc

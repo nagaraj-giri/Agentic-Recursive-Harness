@@ -10,13 +10,14 @@
 //! - `code.glob`       — Fast workspace file listing with substring/extension filters.
 //! - `scratchpad.edit` — FreeHand self-managed editable working memory (`<workdir>/.arh_scratchpad.md`)
 //!                       so the model retains verified facts while pruning bulky tool output.
+use crate::arh_harness::container_ws::{ContainerWorkspacePool, WorkspaceSandboxConfig};
 use crate::arh_harness::diagnostics;
 use crate::arh_harness::shell_session::ShellSessionPool;
 use crate::osar_core::{Ctx, Error, Result, Risk, ToolResult};
 use crate::osar_runtime::Runtime;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", "dist", ".venv", "__pycache__", ".arh_outputs"];
@@ -160,11 +161,26 @@ fn spawn_background(workdir: &Path, cmd: &str) -> ToolResult {
     }
 }
 
-/// Register the full ARH coding & FreeHand terminal toolset onto `rt`.
+/// Register the full ARH coding & FreeHand terminal toolset onto `rt` using host defaults.
 pub fn register_workspace_tools(rt: &Arc<Runtime>) {
+    register_workspace_tools_with(
+        rt,
+        Arc::new(RwLock::new(WorkspaceSandboxConfig::default())),
+        Arc::new(ContainerWorkspacePool::new()),
+    );
+}
+
+/// Register the full ARH coding & FreeHand terminal toolset onto `rt` with live container workspace routing.
+pub fn register_workspace_tools_with(
+    rt: &Arc<Runtime>,
+    sandbox_cfg: Arc<RwLock<WorkspaceSandboxConfig>>,
+    container_pool: Arc<ContainerWorkspacePool>,
+) {
     let shell_pool = ShellSessionPool::new();
     // 1. FreeHand dynamic-timeout shell execution (stateful per session/tab when job_id/trace_id set)
     let pool_for_shell = shell_pool.clone();
+    let sbx_for_shell = sandbox_cfg.clone();
+    let cpool_for_shell = container_pool.clone();
     rt.tools.register(crate::osar_tools::fn_tool(
         "shell.exec",
         "Run a shell command in the workspace; you choose the timeout (1-3600s, default 60) or run it detached with `background: true`. Working directory and env vars persist across turns in the same session.",
@@ -180,25 +196,75 @@ pub fn register_workspace_tools(rt: &Arc<Runtime>) {
         Risk::External,
         move |a: Value, cx: Ctx| {
             let pool = pool_for_shell.clone();
+            let sbx_cfg = sbx_for_shell.read().unwrap_or_else(|e| e.into_inner()).clone();
+            let cpool = cpool_for_shell.clone();
             async move {
             let cmd_str = a["command"].as_str().unwrap_or("").trim();
             if cmd_str.is_empty() {
                 return Ok(ToolResult::fail("command is required"));
             }
             let workdir = workdir_of(&cx)?;
-            if a["background"].as_bool().unwrap_or(false) {
-                return Ok(spawn_background(&workdir, cmd_str));
-            }
-            // FreeHand: the model owns its timeouts. 3600s still bounds a runaway command.
-            let timeout_secs = a["timeout_secs"].as_u64().unwrap_or(60).clamp(1, MAX_SHELL_TIMEOUT_SECS);
-
-            // Use stateful persistent shell when a session/job id is attached to Ctx
             let session_key = cx
                 .principal
                 .job_id
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .or_else(|| (!cx.trace_id.is_empty()).then_some(cx.trace_id.as_str()));
+
+            // First-class Container Workspace Mode (`docker` or `opensandbox`)
+            if sbx_cfg.backend.is_container() {
+                let sid = session_key.unwrap_or("default");
+                if a["background"].as_bool().unwrap_or(false) {
+                    return cpool.spawn_background(&sbx_cfg, sid, &workdir, cmd_str).await;
+                }
+                let timeout_secs = a["timeout_secs"].as_u64().unwrap_or(60).clamp(1, MAX_SHELL_TIMEOUT_SECS);
+                return match cpool
+                    .exec(&sbx_cfg, sid, &workdir, cmd_str, Duration::from_secs(timeout_secs))
+                    .await
+                {
+                    Ok(res) if res.timed_out => Ok(ToolResult {
+                        ok: false,
+                        output: json!({
+                            "ok": false,
+                            "timed_out": true,
+                            "sandbox": sbx_cfg.backend.as_str(),
+                            "timeout_secs": timeout_secs,
+                            "elapsed_ms": res.elapsed_ms,
+                            "hint": "If it legitimately needs longer, raise `timeout_secs` (up to 3600) or rerun with `background: true` and read its log."
+                        }),
+                        summary: format!("shell.exec ({}) timed out after {timeout_secs}s", sbx_cfg.backend),
+                    }),
+                    Ok(res) => {
+                        let (stdout, out_file) = offload_if_large(&workdir, "shell_stdout", &res.stdout);
+                        let (stderr, err_file) = offload_if_large(&workdir, "shell_stderr", &res.stderr);
+                        let ok = res.exit_code == 0;
+                        Ok(ToolResult {
+                            ok,
+                            output: json!({
+                                "ok": ok,
+                                "exit_code": res.exit_code,
+                                "cwd": res.cwd.display().to_string(),
+                                "elapsed_ms": res.elapsed_ms,
+                                "stdout": stdout,
+                                "stderr": stderr,
+                                "stdout_file": out_file,
+                                "stderr_file": err_file,
+                                "stateful": true,
+                                "sandbox": sbx_cfg.backend.as_str(),
+                                "image": sbx_cfg.image,
+                            }),
+                            summary: format!("exit {} in {}ms ({})", res.exit_code, res.elapsed_ms, sbx_cfg.backend),
+                        })
+                    }
+                    Err(e) => Ok(ToolResult::fail(e.to_string())),
+                };
+            }
+
+            if a["background"].as_bool().unwrap_or(false) {
+                return Ok(spawn_background(&workdir, cmd_str));
+            }
+            // FreeHand: the model owns its timeouts. 3600s still bounds a runaway command.
+            let timeout_secs = a["timeout_secs"].as_u64().unwrap_or(60).clamp(1, MAX_SHELL_TIMEOUT_SECS);
 
             if let Some(sid) = session_key {
                 match pool
